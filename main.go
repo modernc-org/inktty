@@ -1,23 +1,34 @@
-// Command kindlettyd rewrites ttyd's web page so it can run in the Kindle's
-// old Chromium-based browser.
+// Copyright 2026 The Inktty Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Command inktty rewrites ttyd's web page for e-ink e-reader browsers that
+// have no physical keyboard, such as the one on the Kindle Scribe 3.
 //
-// ttyd 1.7.7's page is one HTML file with a single inline script that needs
-// ES2020 syntax (optional chaining, nullish coalescing), which older Chromium
-// cannot parse, leaving a blank page. kindlettyd:
+// ttyd 1.7.7's page is one HTML file with a single inline script. The Kindle
+// Scribe 3 browser (Chrome 122 or newer by feature checks) has no
+// WebAssembly, and xterm's image addon, bundled in that script, reads the
+// global WebAssembly while the bundle loads, so the script dies and the page
+// stays blank. inktty:
 //
 //   - gets the page from a running ttyd (or from a file),
-//   - lowers the script's syntax with esbuild (-target, default chrome66),
+//   - with -lower, lowers the script's syntax with esbuild (-target, default
+//     chrome66), for browsers older than the ES2020 the bundle needs; the
+//     Kindle Scribe 3 does not need it,
 //   - injects a small ES5 script at the top of <head> that polyfills
-//     globalThis and queueMicrotask and, unless -diag=false, reports errors
-//     and the browser's feature level as GET /__kindle/... requests, which
-//     ttyd prints in its own log.
+//     globalThis and queueMicrotask, stubs WebAssembly (see head.html) and,
+//     unless -diag=false, reports errors and the browser's feature level as
+//     GET /__inktty/... requests, which ttyd prints in its own log,
+//   - unless -toolbar=false, injects a second ES5 script (toolbar.js) that
+//     adds a bar with keys the on-screen keyboard lacks (Esc, Shift+Tab,
+//     Tab, arrows, Ctrl-C, Enter) and terminal tabs.
 //
-// Then serve the result with ttyd's -I option:
+// Then serve the result with ttyd's -I option, for example with serve.sh:
 //
-//	kindlettyd -url http://127.0.0.1:7681/ -o ttyd-kindle.html
-//	ttyd -I ttyd-kindle.html -W -O -t rendererType=canvas -t cursorBlink=false bash
+//	inktty -url http://127.0.0.1:7681/ -o inktty.html
+//	./serve.sh
 //
-// esbuild must be on PATH (or given with -esbuild):
+// With -lower, esbuild must be on PATH (or given with -esbuild):
 //
 //	go install github.com/evanw/esbuild/cmd/esbuild@v0.25.12
 package main
@@ -37,41 +48,51 @@ import (
 	"time"
 )
 
-//go:embed head.html
-var headSnippet string
+var (
+	//go:embed head.html
+	headSnippet string
+
+	//go:embed toolbar.js
+	toolbarJS string
+)
 
 const (
 	headTag     = "<head>"
 	scriptOpen  = `<script type="text/javascript">`
 	scriptClose = "</script>"
 	maxPageSize = 16 << 20
+
+	// reportPath is the path prefix of the head script's reports. A page
+	// that contains it was already rewritten.
+	reportPath = "/__inktty/"
 )
 
 func main() {
 	var (
 		url     = flag.String("url", "http://127.0.0.1:7681/", "URL of a running ttyd's page")
 		in      = flag.String("in", "", "read the page from this file instead of -url")
-		out     = flag.String("o", "ttyd-kindle.html", "output file, for ttyd -I")
+		out     = flag.String("o", "inktty.html", "output file, for ttyd -I")
 		target  = flag.String("target", "chrome66", "esbuild target to lower the script to")
-		lower   = flag.Bool("lower", true, "lower the script's syntax; -lower=false only injects the head script")
+		lower   = flag.Bool("lower", false, "lower the script's syntax with esbuild to -target (for browsers older than ES2020)")
 		diag    = flag.Bool("diag", true, "include the diagnostics reporter (polyfills are always included)")
+		toolbar = flag.Bool("toolbar", true, "include the key and tab bar")
 		esbuild = flag.String("esbuild", "esbuild", "path to the esbuild binary")
 	)
 	flag.Parse()
 
-	if err := run(*url, *in, *out, *target, *esbuild, *lower, *diag); err != nil {
-		fmt.Fprintln(os.Stderr, "kindlettyd:", err)
+	if err := run(*url, *in, *out, *target, *esbuild, *lower, *diag, *toolbar); err != nil {
+		fmt.Fprintln(os.Stderr, "inktty:", err)
 		os.Exit(1)
 	}
 }
 
-func run(url, in, out, target, esbuild string, lower, diag bool) error {
+func run(url, in, out, target, esbuild string, lower, diag, toolbar bool) error {
 	page, err := readPage(url, in)
 	if err != nil {
 		return err
 	}
 
-	result, err := rewrite(page, headScript(diag), func(js string) (string, error) {
+	result, err := rewrite(page, headScript(diag, toolbar), func(js string) (string, error) {
 		if !lower {
 			return js, nil
 		}
@@ -84,17 +105,23 @@ func run(url, in, out, target, esbuild string, lower, diag bool) error {
 	if err := writeFile(out, result); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stderr, "kindlettyd: wrote %s (%d bytes, lower=%v target=%s diag=%v)\n",
-		out, len(result), lower, target, diag)
-	fmt.Fprintf(os.Stderr, "next: ttyd -I %s -W -O -t rendererType=canvas -t cursorBlink=false bash\n", out)
+	fmt.Fprintf(os.Stderr, "inktty: wrote %s (%d bytes, lower=%v diag=%v toolbar=%v)\n",
+		out, len(result), lower, diag, toolbar)
+	fmt.Fprintf(os.Stderr, "next: serve it with serve.sh, or ttyd -I %s -W bash\n", out)
 	return nil
 }
 
-func headScript(diag bool) string {
-	if diag {
-		return headSnippet
+// headScript returns what rewrite inserts after <head>: head.html, with the
+// reporter disabled unless diag, followed by toolbar.js if toolbar.
+func headScript(diag, toolbar bool) string {
+	s := headSnippet
+	if !diag {
+		s = strings.Replace(s, "/*DIAG*/true", "false", 1)
 	}
-	return strings.Replace(headSnippet, "/*DIAG*/true", "false", 1)
+	if toolbar {
+		s += "<script>\n" + toolbarJS + "</script>\n"
+	}
+	return s
 }
 
 func readPage(url, in string) (string, error) {
@@ -139,8 +166,8 @@ func rewrite(page, head string, transform func(string) (string, error)) (string,
 	if n := strings.Count(page, scriptOpen); n != 1 {
 		return "", fmt.Errorf("expected exactly one %s in the page, found %d", scriptOpen, n)
 	}
-	if strings.Contains(page, "/__kindle/") {
-		return "", errors.New("page was already rewritten by kindlettyd; use ttyd's own page as input")
+	if strings.Contains(page, reportPath) {
+		return "", errors.New("page was already rewritten by inktty; use ttyd's own page as input")
 	}
 
 	headEnd := strings.Index(page, headTag) + len(headTag)
@@ -189,7 +216,7 @@ func lowerJS(esbuild, target, js string) (string, error) {
 }
 
 func writeFile(name, data string) error {
-	tmp, err := os.CreateTemp(filepath.Dir(name), ".kindlettyd-*")
+	tmp, err := os.CreateTemp(filepath.Dir(name), ".inktty-*")
 	if err != nil {
 		return err
 	}

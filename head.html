@@ -1,13 +1,20 @@
 <script>
 /*
- * Injected by kindlettyd. ES5 only: it must run on browsers that cannot
+ * Copyright 2026 The Inktty Authors. All rights reserved.
+ * Use of this source code is governed by a BSD-style
+ * license that can be found in the LICENSE file.
+ *
+ * Injected by inktty. ES5 only: it must run on browsers that cannot
  * parse the main bundle.
  *
  * 1. Polyfills globalThis and queueMicrotask (Chrome 71+), which the
- *    xterm.js bundle uses unguarded.
+ *    xterm.js bundle uses unguarded, and stubs WebAssembly, which the
+ *    Kindle Scribe 3 browser lacks (see the stub below).
  * 2. Unless disabled, reports errors, the browser's feature level and page
- *    state as GET /__kindle/<seq>/<kind>/<text>. ttyd logs every request
- *    path, so the reports appear in ttyd's own log; they answer 404.
+ *    state as GET /__inktty/<seq>/<kind>/<text>. ttyd logs every request
+ *    path, so the reports appear in ttyd's own log; they answer 404. In a
+ *    tab's iframe (see toolbar.js) the kinds get a "t<n>." prefix, and the
+ *    one-time browser reports are left to the top-level page.
  */
 (function () {
   'use strict';
@@ -16,6 +23,8 @@
   var origin = location.protocol + '//' + location.host;
   var seq = 0;
   var pending = [];
+  var tab = (/[?&]inkttyTab=(\d+)/.exec(location.search) || [])[1];
+  var prefix = tab ? 't' + tab + '.' : '';
 
   // Keep each report a single path segment of characters that browsers
   // send unescaped (RFC 3986 unreserved and sub-delims, minus ';' and '&').
@@ -36,8 +45,9 @@
       var i = pending.indexOf(img);
       if (i >= 0) pending.splice(i, 1);
     };
-    img.src = base + '/__kindle/' + (seq++) + '/' + kind + '/' + clean(text);
+    img.src = base + '/__inktty/' + (seq++) + '/' + prefix + kind + '/' + clean(text);
   }
+  window.__inkttyReport = report; // for toolbar.js
 
   function syntaxOK(src) {
     try {
@@ -69,65 +79,70 @@
       };
     }
 
-    // Each feature shipped in the given Chrome version. Passing checks raise
-    // the lower bound, failing checks lower the upper bound. Run before the
-    // polyfills below so they do not mask the result.
-    var lo = 0, hi = 9999, missing = [];
-    var check = function (name, version, ok) {
-      if (ok) {
-        if (version > lo) lo = version;
-      } else {
-        missing.push(name);
-        if (version - 1 < hi) hi = version - 1;
-      }
-    };
-    check('optional-catch', 66, syntaxOK('try{}catch{}'));
-    check('bigint', 67, syntaxOK('1n'));
-    check('Array.flat', 69, typeof [].flat === 'function');
-    check('globalThis', 71, typeof globalThis !== 'undefined');
-    check('queueMicrotask', 71, typeof window.queueMicrotask === 'function');
-    check('class-fields', 72, syntaxOK('(class{x=1})'));
-    check('Object.fromEntries', 73, typeof Object.fromEntries === 'function');
-    check('private-fields', 74, syntaxOK('(class{#x=1})'));
-    check('numeric-separators', 75, syntaxOK('1_000'));
-    check('Promise.allSettled', 76, typeof Promise.allSettled === 'function');
-    check('optional-chaining', 80, syntaxOK('var a;a?.b'));
-    check('nullish', 80, syntaxOK('var a;a??1'));
-    check('private-methods', 84, syntaxOK('(class{#m(){}})'));
-    check('WeakRef', 84, typeof window.WeakRef === 'function');
-    check('logical-assign', 85, syntaxOK('var a;a||=1'));
-    check('String.replaceAll', 85, typeof ''.replaceAll === 'function');
-    check('Array.at', 92, typeof [].at === 'function');
-    check('Object.hasOwn', 93, typeof Object.hasOwn === 'function');
-    check('static-block', 94, syntaxOK('(class{static{}})'));
-    check('Array.findLast', 97, typeof [].findLast === 'function');
-    check('structuredClone', 98, typeof window.structuredClone === 'function');
-    check('Array.toSorted', 110, typeof [].toSorted === 'function');
-    check('Set.union', 122, typeof Set.prototype.union === 'function');
-    report('chromium', 'min=' + lo + ',max=' + hi + (lo > hi ? ',inconsistent' : '') +
-      ',missing=' + (missing.length ? missing.join('+') : 'none'));
+    // One-time browser reports, from the top-level page only.
+    if (!tab) {
+      // Each feature shipped in the given Chrome version. Passing checks raise
+      // the lower bound, failing checks lower the upper bound. Run before the
+      // polyfills below so they do not mask the result.
+      var lo = 0, hi = 9999, missing = [];
+      var check = function (name, version, ok) {
+        if (ok) {
+          if (version > lo) lo = version;
+        } else {
+          missing.push(name);
+          if (version - 1 < hi) hi = version - 1;
+        }
+      };
+      check('optional-catch', 66, syntaxOK('try{}catch{}'));
+      check('bigint', 67, syntaxOK('1n'));
+      check('Array.flat', 69, typeof [].flat === 'function');
+      check('globalThis', 71, typeof globalThis !== 'undefined');
+      check('queueMicrotask', 71, typeof window.queueMicrotask === 'function');
+      check('class-fields', 72, syntaxOK('(class{x=1})'));
+      check('Object.fromEntries', 73, typeof Object.fromEntries === 'function');
+      check('private-fields', 74, syntaxOK('(class{#x=1})'));
+      check('numeric-separators', 75, syntaxOK('1_000'));
+      check('Promise.allSettled', 76, typeof Promise.allSettled === 'function');
+      check('optional-chaining', 80, syntaxOK('var a;a?.b'));
+      check('nullish', 80, syntaxOK('var a;a??1'));
+      check('private-methods', 84, syntaxOK('(class{#m(){}})'));
+      check('WeakRef', 84, typeof window.WeakRef === 'function');
+      check('logical-assign', 85, syntaxOK('var a;a||=1'));
+      check('String.replaceAll', 85, typeof ''.replaceAll === 'function');
+      check('Array.at', 92, typeof [].at === 'function');
+      check('Object.hasOwn', 93, typeof Object.hasOwn === 'function');
+      check('static-block', 94, syntaxOK('(class{static{}})'));
+      check('Array.findLast', 97, typeof [].findLast === 'function');
+      check('structuredClone', 98, typeof window.structuredClone === 'function');
+      check('Array.toSorted', 110, typeof [].toSorted === 'function');
+      check('Set.union', 122, typeof Set.prototype.union === 'function');
+      report('chromium', 'min=' + lo + ',max=' + hi + (lo > hi ? ',inconsistent' : '') +
+        ',missing=' + (missing.length ? missing.join('+') : 'none'));
 
-    var webgl = 'no';
-    try {
-      var c = document.createElement('canvas');
-      var gl = c.getContext('webgl') || c.getContext('experimental-webgl');
-      if (gl) {
-        webgl = 'yes';
-        var lose = gl.getExtension('WEBGL_lose_context');
-        if (lose) lose.loseContext();
+      var webgl = 'no';
+      try {
+        var c = document.createElement('canvas');
+        var gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+        if (gl) {
+          webgl = 'yes';
+          var lose = gl.getExtension('WEBGL_lose_context');
+          if (lose) lose.loseContext();
+        }
+      } catch (e) {
+        webgl = 'err';
       }
-    } catch (e) {
-      webgl = 'err';
+      report('env', 'vw=' + window.innerWidth + ',vh=' + window.innerHeight +
+        ',dpr=' + window.devicePixelRatio + ',screen=' + screen.width + 'x' + screen.height +
+        ',ws=' + typeof WebSocket + ',fetch=' + typeof fetch +
+        ',ResizeObserver=' + typeof window.ResizeObserver + ',webgl=' + webgl +
+        ',wasm=' + typeof window.WebAssembly);
+      report('ua', navigator.userAgent);
     }
-    report('env', 'vw=' + window.innerWidth + ',vh=' + window.innerHeight +
-      ',dpr=' + window.devicePixelRatio + ',screen=' + screen.width + 'x' + screen.height +
-      ',ws=' + typeof WebSocket + ',fetch=' + typeof fetch +
-      ',ResizeObserver=' + typeof window.ResizeObserver + ',webgl=' + webgl);
-    report('ua', navigator.userAgent);
 
     var state = function (tag) {
       report('state', tag + ',xterm=' + (document.querySelector('.xterm') ? 1 : 0) +
-        ',canvases=' + document.getElementsByTagName('canvas').length);
+        ',canvases=' + document.getElementsByTagName('canvas').length +
+        ',bar=' + (document.getElementById('inktty-bar') ? 1 : 0));
     };
     window.addEventListener('load', function () {
       report('load', 'ok');
@@ -143,6 +158,21 @@
       Promise.resolve().then(cb)['catch'](function (e) {
         setTimeout(function () { throw e; }, 0);
       });
+    };
+  }
+  // xterm's image addon is in ttyd's bundle, and its InWasm helper reads
+  // the global WebAssembly when the module is defined, so without it the
+  // whole bundle dies while loading. ttyd creates the addon only when
+  // enableSixel is set (default off), and every other WebAssembly use is in
+  // the image decoders. With the stub the bundle loads; decoding an image
+  // would throw the error below.
+  if (typeof window.WebAssembly === 'undefined') {
+    var noWasm = function () {
+      throw new Error('WebAssembly is not available in this browser');
+    };
+    window.WebAssembly = {
+      Module: noWasm, Instance: noWasm, Memory: noWasm,
+      compile: noWasm, instantiate: noWasm, validate: noWasm
     };
   }
 })();
