@@ -65,7 +65,7 @@ gofmt -l . && go vet ./...
 - `head.html`: an ES5 script inserted right after `<head>`. It holds the
   polyfills, the `WebAssembly` stub and the diagnostics reporter.
 - `toolbar.js`: ES5, inserted after `head.html` unless `-toolbar=false`. It
-  holds the key and tab bar.
+  holds the key and tab bar, and drag scrolling.
 - `serve.go`: `inktty serve`. `parseServeArgs` maps ttyd's option names
   (short and long) to `ttyd.Options`, `listenAddr` resolves `-i`/`-p`, and
   `serve` runs an `http.Server` until SIGINT or SIGTERM.
@@ -174,10 +174,16 @@ Measured with the reporter in December 2026:
 - Hypothesis, not verified: V8 runs jitless. In desktop Chrome,
   `--jitless` hides `WebAssembly` in exactly this way. Speed is fine either
   way: scrolling a long transcript takes well under a second per screen.
-- The terminal renders and connects. The on-screen keyboard opens for
-  xterm's textarea, and the terminal then ends right above it. That
-  suggests the window shrinks rather than only the visual viewport, but it
-  isn't confirmed (see the `viewport` reports).
+- The terminal renders and connects. The on-screen keyboard shrinks only
+  the visual viewport: every `viewport` report on 2026-12-08 gave
+  `inner=993x1209,vv=993x805@0`. So the keyboard covers the bottom 404 CSS
+  px of the window, unless the bar's `place()` fits the terminal above it.
+- Memory: with the canvas renderer, 4 terminals worked; opening a 5th tab
+  ran the browser out of memory, and it closed, ending every shell.
+- A reload after typing hung the browser until it was closed and
+  reopened. ttyd's page opens a beforeunload "Leave site?" dialog then
+  (checked in headless Chrome), which is the likely cause; `serve.sh` sets
+  `disableLeaveAlert`. Not yet confirmed on the device.
 - The on-screen keyboard has no Ctrl, Esc, Tab or arrow keys. Stock
   Bluetooth supports only audio, so there is no physical keyboard. As of
   August 2026 there was no jailbreak for 3rd-gen Scribes, so the stock
@@ -235,10 +241,60 @@ Measured with the reporter in December 2026:
   - Closing a tab (not possible for tab 1) needs a second tap within 3 s.
   - Closing a tab, or the page, makes ttyd SIGHUP its process, so tabs
     don't survive a reload.
-- `place()` lifts the bar above the on-screen keyboard if only the visual
-  viewport shrinks. If the window shrinks, it does nothing.
+- A new tab gets the lowest free number, and the bar keeps tabs sorted.
+- At most `MAX_TABS` (8) tabs; then "+" is dashed and does nothing but
+  report `tab/full,...`. `inkttyMaxTabs=<n>` in the page's query sets
+  another limit. Buttons are at least 42 px wide, so 8 tabs fit in 993 px
+  (93 px to spare in headless Chrome), on the device too.
+- `place()` handles the on-screen keyboard when only the visual viewport
+  shrinks. It lifts the bar at once. After `FIT_DELAY` (150 ms) without
+  viewport changes, it fits the active terminal to the visual viewport
+  above the bar: for tab 1 the `#terminal-container` height, and its `top`
+  (position relative) if the browser panned the visual viewport, then
+  `term.fit()`; for other tabs the iframe's `top` and height (the frame's
+  page refits on its own resize event). A pan moves the terminal without
+  resizing it. Until 2026-12-08 evening the height included the pan
+  offset, so dragging the page resized the terminal (in vim the drag
+  seemed to stop at fixed lines). In the late evening device test the
+  visual viewport still panned at times, by 3 to 404 px, in vim and in
+  the shell; the terminal followed without a resize each time, and the
+  user saw no panning. What pans it (a drag that starts sideways, Chrome
+  scrolling the focused textarea into view, or something else) isn't
+  known. Each fit resizes the pty, so the delay
+  keeps a keyboard animation to one redraw. A hidden tab keeps its
+  geometry until it is shown, because resizing it would make its program
+  redraw and so mark it. If the window shrinks instead, `place()` does
+  nothing.
+- A poll (`POLL_INTERVAL`, 500 ms) compares the window and visual
+  viewport with what the last event saw, and handles a change no event
+  reported. `viewport` reports then end in `by=poll`. It was added for the
+  device's glitch after quick keyboard changes. In the next device test,
+  19 of 50 `viewport` reports ended in `by=poll`, keyboard opening and
+  closing alike, most while tabs were opened quickly, and the glitch
+  didn't occur. So the device's browser often changes the visual viewport
+  with no event for the final state, or with one that comes after the
+  poll. Without the poll, the bar and the terminal kept the old geometry:
+  the glitch.
+- Drag scrolling (`dragScroll()`, in every frame, tabs included): a
+  vertical one-finger or pen drag on the terminal becomes synthetic
+  `WheelEvent`s (deltaMode lines) on `.xterm-screen`, one per row moved,
+  or one per `WHEEL_ROWS` (3, vim's default 'mousescroll') when the
+  program gets wheel reports. xterm handles them like a real wheel:
+  scrollback in the normal buffer, wheel reports with mouse tracking,
+  arrow keys in the alternate buffer. The touchmove listener (window,
+  capture, not passive) calls `preventDefault()`, so the page doesn't pan,
+  and `stopPropagation()`, so xterm's own touch scrolling stays out. The
+  first touchmove decides: vertical is ours, horizontal the browser's.
+  Taps are untouched and still click. Not while the page is zoomed in.
+  The first drag of each page reports `drag/first,pointer=...` (touch or
+  pen, from the last `pointerdown`; Chrome has no `Touch.touchType`).
+  On the device, the reports from vim (`mouse=drag,buffer=alternate`) and
+  from the shell (`mouse=none,buffer=normal`) both said `touch`.
+- The bar has `touch-action:pan-x`: it can scroll sideways but doesn't
+  pan the page.
 - `viewport` reports, debounced and sent only on change, record what the
-  device does.
+  device does: window and visual viewport sizes, the bar's offset, the
+  terminal height (`term=full` or px) and the active terminal's size.
 
 ## Light theme (`theme.json`, `serve.sh`)
 
@@ -255,6 +311,29 @@ Measured with the reporter in December 2026:
 
   Dim text is drawn at 50% opacity after the contrast adjustment, and no
   xterm option changes that.
+- The DOM renderer, which `serve.sh` uses since 2026-12-08, gave the same
+  values, measured from screenshots.
+
+## Renderer
+
+`serve.sh` uses `rendererType=dom`; the URL query `?rendererType=canvas`
+overrides it. Measured on 2026-12-08 in headless Chrome 156 (jitless, the
+device's viewport and devicePixelRatio, `--disable-gpu`), with ttyd 1.7.7
+and serve.sh's options, each tab filled with 3000 lines:
+
+- Memory (PSS of the renderer and GPU processes): canvas 336 MB with one
+  tab, then about 180 MB more per tab (1062 MB with 5); DOM 141 MB, then
+  about 5 MB more per tab (160 MB with 5). Each canvas tab has 4 canvases
+  of the terminal's size at devicePixelRatio 2. The JS heap grew about
+  2 MB per tab with both.
+- Speed, with the CPU throttled 4x, two runs each: 20000 lines of `seq`
+  took 6.6 and 7.1 s with canvas, 1.6 and 1.8 s with DOM; 60 screens of
+  colored words 23.6 and 23.3 s with canvas, 14.0 and 13.5 s with DOM.
+- ttyd's page sizes the terminal before it loads the canvas renderer and
+  doesn't refit, so a canvas terminal starts at the DOM renderer's 124
+  columns and the first refit makes it 129. With DOM it stays 124.
+- Not measured on the device: memory, speed, and how DOM-rendered text
+  looks on e-ink.
 
 ## Verified so far
 
@@ -289,23 +368,73 @@ serving `inktty.html` with `-I`:
   purpose made the right tests fail: PAUSE as a no-op, blocking pty
   writes in the read loop, and closing at once on exit.
 
-On the device: the page, the light theme and the speed are confirmed. The
-bar and the tabs are not tested there yet. `inktty serve` hasn't been used
-on the device.
+On the device: the page, the light theme and the speed are confirmed. On
+2026-12-08 the bar and the tabs worked there too: the bar sat above the
+on-screen keyboard, the buttons kept the keyboard open, and the keys and
+tabs did what they should. `inktty serve` hasn't been used on the device.
+
+Added after that device test, and confirmed on the device the same evening
+(see Open questions): the fit above the keyboard, the tab limit, the reuse
+of tab numbers, the DOM renderer and `disableLeaveAlert`. In headless
+Chrome, the bar's checks grew from 16 to 26, with a fake `visualViewport`
+for the keyboard, and pass with both renderers. They include one pty
+resize per keyboard change, and hidden tabs neither resized nor marked. A
+separate probe reloaded the page after a key press: with
+`disableLeaveAlert` no dialog, without it one. With drag scrolling, the
+pan fix, the poll and 8 tabs, the checks are 35, passing with both
+renderers; the drags are CDP touch events with touch emulation.
+
+Device test of 2026-12-08, late evening (serve.sh with ttyd, the DOM
+renderer, the page reloaded to get the new `inktty.html`), reported by the
+user: everything on the test list worked, with no glitches. That covers
+drag scrolling in the shell's scrollback, vim, less and mc; the page no
+longer panning; 8 tabs fitting in the bar; and quick keyboard changes.
+The user pasted ttyd's log afterwards; the poll, the pans and the
+`drag/first` reports are under Key and tab bar. The same log has the
+earlier evening test, before the pan fix, where a pan changed the
+terminal's size (`vv=993x805@389,bar=16px,term=1145px,size=112x75`).
 
 ## Open questions and next steps
 
-- Device test of the bar: does it sit above the on-screen keyboard? Do the
-  buttons keep the keyboard open? Read the `viewport` reports.
-- `serve.sh` still runs ttyd. Switch it to `inktty serve` after the device
-  test of the bar, so that one test doesn't change two things.
+- The glitch after quick keyboard changes (below) didn't show up in the
+  late evening test, and its log points to viewport changes without an
+  event, which the poll now catches (see Key and tab bar). Watch for it
+  in later tests.
+- Does the pen arrive as touch events? Both `drag/first` reports said
+  `touch`, but which drags were made with the pen isn't recorded.
+- Device test of 2026-12-08 evening (serve.sh with ttyd, the DOM
+  renderer), reported by the user:
+  - The keyboard fit works: mc's bottom menu and vim show and resize
+    properly with and without the keyboard, and tapping mc's menus and
+    dialogs with the pen works.
+  - A reload after typing no longer hangs.
+  - Tab numbers and the limit work. 8 DOM tabs (`?inkttyMaxTabs=8`) ran
+    without a crash.
+  - Glitch, not reproducible on demand: after quick keyboard and tab
+    changes, with the keyboard hidden, sometimes the terminal isn't drawn
+    and/or the bar stays lifted. Done slowly, with a pause between steps,
+    it always works. The log of that test can't show it: without the
+    poll, a change without an event left no report.
+  - The keyboard opens as soon as the page loads (ttyd's page focuses the
+    terminal), as before.
+  - Dragging the page with a finger or the pen worked only while the
+    keyboard was shown: the visual viewport panning, since only then is it
+    smaller than the window. In vim the drag stopped at top line 6 and
+    bottom line 75: each pan resized the terminal (see `place()` above),
+    and vim, with a fixed top line, showed more lines the further the page
+    was panned. Fixed the same evening, and drag scrolling added.
+- `serve.sh` still runs ttyd. The plan was to switch it to `inktty serve`
+  after the device test of the keyboard fit and the DOM renderer, so that
+  one test doesn't change too many things. Both are confirmed now; the
+  switch waits for the user.
 - `inktty serve` needs ttyd once to get the page (`inktty -url`), because
   the page isn't embedded. Embedding it means committing ttyd's built page
   (xterm.js, preact, and more; MIT) or building it from ttyd's `html/`.
 - Not ported: permessage-deflate (ttyd offers it; gorilla/websocket marks
   its support experimental) and gzip for the page.
-- How many tabs the device's memory allows. Each tab loads the whole page
-  (about 0.7 MB of script) and its own xterm.
+- More than 8 tabs with the DOM renderer weren't tried on the device.
+  Each tab loads the whole page (about 0.7 MB of script) and its own
+  xterm, and scrollback adds up to about 1.5 KB per line of 124 columns.
 - More keys (Ctrl-D, Ctrl-R, PgUp/PgDn) if needed.
 - Shells that survive a reload would need something like tmux or dtach
   behind ttyd. Not planned.
