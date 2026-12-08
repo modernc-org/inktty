@@ -7,8 +7,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 inktty (module `modernc.org/inktty`) makes ttyd's web terminal usable in the
 built-in browser of the Kindle Scribe 3rd generation, and in similar
 e-reader browsers without a physical keyboard. It rewrites the page that
-ttyd 1.7.7 serves, and the result is served with `ttyd -I`. README.md
-covers usage.
+ttyd 1.7.7 serves, and the result is served with `ttyd -I`, or with
+`inktty serve`, a Go port of ttyd 1.7.7's server side (`internal/ttyd`,
+Linux only). README.md covers usage.
 
 - Keep "Kindle" out of names: it's Amazon's trademark. Saying the project
   targets the Kindle Scribe is fine.
@@ -29,6 +30,9 @@ gofmt -l . && go vet ./...
 - The tests need neither ttyd nor esbuild. `TestScriptsES5` parses the
   injected scripts with acorn at ES5. It runs only if `node` has the
   `acorn` module (Debian: `node-acorn`) and skips otherwise.
+- `internal/ttyd`'s session tests need Linux. They run the test binary
+  itself in a pty as the command (`helper` in `session_linux_test.go`),
+  and take about 3 s.
 - `head.html` and `toolbar.js` are embedded with `go:embed`, so rebuild
   after changing them.
 - `inktty` and `inktty.html` are build output. `.private/` holds local notes
@@ -62,6 +66,15 @@ gofmt -l . && go vet ./...
   polyfills, the `WebAssembly` stub and the diagnostics reporter.
 - `toolbar.js`: ES5, inserted after `head.html` unless `-toolbar=false`. It
   holds the key and tab bar.
+- `serve.go`: `inktty serve`. `parseServeArgs` maps ttyd's option names
+  (short and long) to `ttyd.Options`, `listenAddr` resolves `-i`/`-p`, and
+  `serve` runs an `http.Server` until SIGINT or SIGTERM.
+- `internal/ttyd`: the port of ttyd's server. Its package comment lists
+  the protocol and every difference from ttyd 1.7.7. `server.go` has
+  `Options`, `New`, the HTTP endpoints and the origin check;
+  `session.go` one WebSocket client and its process; `pty_linux.go` the
+  pty and the spawn; `options.go` `-t` and `-s` parsing. `LICENSE-TTYD` is
+  ttyd's MIT license; files derived from ttyd say so in their header.
 - `serve.sh`: runs ttyd with `inktty.html` and the e-ink options.
 - `theme.json`: the light xterm theme `serve.sh` passes with `-t`.
 
@@ -81,6 +94,15 @@ Invariants:
   write `\u` escapes.
 - `-diag=false` is a text replacement of the `/*DIAG*/true` marker in
   `head.html` (`TestHeadScriptDiagToggle`).
+- `internal/ttyd` must keep working with ttyd 1.7.7's page as it is: same
+  endpoints, messages, binary frames and first message. Behavior that
+  differs from ttyd goes in the package comment.
+- The session's read loop never blocks on the pty. Input goes through a
+  queue (`queueInput`, `writePTY`): a command that doesn't read may be
+  blocked on output that waits for the client's RESUME
+  (`TestInputBacklogWhilePaused`).
+- Auth and TLS, when they come, wrap the `ttyd.Server` handler in the main
+  package; `internal/ttyd` keeps only what ttyd itself does.
 
 ## Why ttyd's page needs rewriting
 
@@ -123,6 +145,18 @@ Checked in ttyd 1.7.7's page and source (github.com/tsl0922/ttyd, tag 1.7.7):
     `coreService.triggerDataEvent`, so it takes the same path as typing.
   - `term.modes.applicationCursorKeysMode` and `term.onWriteParsed` exist.
   - The page has no viewport meta tag.
+- Found while porting, and checked against ttyd 1.7.7 and Chrome 156:
+  - The client's PAUSE does nothing: `pty_pause` returns early because
+    `process->paused` is set at spawn and never cleared. Only one read is
+    in flight at a time.
+  - A nonzero exit code closes the WebSocket with 1006, which a close
+    frame must not carry. Chrome treats that as a protocol error, fires
+    `error`, and the page sets `doReconnect = false`, so it shows "Press
+    Enter to Reconnect" as for exit 0. Any other non-1000 code would make
+    the page reconnect at once, in a loop if the command fails again.
+  - `-t` cuts a value at a second `=`.
+  - ttyd's master (unreleased, August 2026) adds a viewport meta tag to the
+    page; 1.7.7's page has none.
 - ttyd shows a "COLSxROWS" overlay on every resize unless
   `disableResizeOverlay` is set. `serve.sh` sets it, because each overlay
   is an e-ink redraw (for example when the on-screen keyboard opens).
@@ -242,13 +276,34 @@ serving `inktty.html` with `-I`:
 - ttyd served the `-I` file byte for byte, uncompressed even to a client
   that accepts gzip.
 
+`inktty serve`, in the same setup, on 2026-12-08:
+
+- All 16 checks of the bar passed, and the theme measurement gave the same
+  values as with ttyd.
+- With a small Go WebSocket client that acts like ttyd's page: the same
+  title, client options and output as ttyd, and the same log lines.
+  The one difference is the close code for a nonzero exit: 1000, by
+  design. With the real page, an exit with 3 or 0 starts one process in
+  8 s and no reconnect, as with ttyd.
+- `internal/ttyd`'s tests pass, also with `-race`. Breaking the server on
+  purpose made the right tests fail: PAUSE as a no-op, blocking pty
+  writes in the read loop, and closing at once on exit.
+
 On the device: the page, the light theme and the speed are confirmed. The
-bar and the tabs are not tested there yet.
+bar and the tabs are not tested there yet. `inktty serve` hasn't been used
+on the device.
 
 ## Open questions and next steps
 
 - Device test of the bar: does it sit above the on-screen keyboard? Do the
   buttons keep the keyboard open? Read the `viewport` reports.
+- `serve.sh` still runs ttyd. Switch it to `inktty serve` after the device
+  test of the bar, so that one test doesn't change two things.
+- `inktty serve` needs ttyd once to get the page (`inktty -url`), because
+  the page isn't embedded. Embedding it means committing ttyd's built page
+  (xterm.js, preact, and more; MIT) or building it from ttyd's `html/`.
+- Not ported: permessage-deflate (ttyd offers it; gorilla/websocket marks
+  its support experimental) and gzip for the page.
 - How many tabs the device's memory allows. Each tab loads the whole page
   (about 0.7 MB of script) and its own xterm.
 - More keys (Ctrl-D, Ctrl-R, PgUp/PgDn) if needed.
@@ -272,6 +327,10 @@ bar and the tabs are not tested there yet.
   (HttpOnly, Secure, SameSite=Strict), check `Origin` on WebSocket upgrades
   (`serve.sh` passes `-O`), and rate-limit logins. Run the shell as a
   dedicated user without sudo, or in a container.
+- ttyd 1.7.7 compares credentials with `strcmp`, keeps WebSocket
+  fragments in an unbounded buffer before checking auth, and sends no
+  framing headers. `inktty serve` has no auth yet; it limits message sizes
+  and sends `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`.
 - The ttyd 1.7.7 static binary tested here reports MbedTLS 2.28.5. That
   branch stopped getting fixes at the end of 2024, so don't leave it
   reachable long term.

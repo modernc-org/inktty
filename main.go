@@ -28,6 +28,13 @@
 //	inktty -url http://127.0.0.1:7681/ -o inktty.html
 //	./serve.sh
 //
+// or with inktty's own port of ttyd's server, which takes the same options
+// (see internal/ttyd; Linux only):
+//
+//	inktty serve -I inktty.html -W bash
+//
+// Run "inktty serve -h" for its options.
+//
 // With -lower, esbuild must be on PATH (or given with -esbuild):
 //
 //	go install github.com/evanw/esbuild/cmd/esbuild@v0.25.12
@@ -68,6 +75,10 @@ const (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "serve" {
+		os.Exit(serveMain(os.Args[2:]))
+	}
+
 	var (
 		url     = flag.String("url", "http://127.0.0.1:7681/", "URL of a running ttyd's page")
 		in      = flag.String("in", "", "read the page from this file instead of -url")

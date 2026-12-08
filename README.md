@@ -12,7 +12,8 @@ tested in a desktop browser set up like the device, not on the device yet.
 
 ttyd serves its terminal as one HTML page. inktty takes that page from a
 running ttyd, changes it, and writes a file that ttyd then serves with its
-`-I` option.
+`-I` option. `inktty serve`, a Go port of ttyd's server, can serve it
+instead (see below).
 
 - **No blank page.** The Kindle Scribe 3 browser has no WebAssembly.
   xterm.js's image addon, which is part of ttyd's page, reads the global
@@ -39,6 +40,7 @@ running ttyd, changes it, and writes a file that ttyd then serves with its
 - ttyd 1.7.7. Other versions are not tested. inktty refuses a page whose
   structure it doesn't recognize.
 - Go 1.21 or newer to build inktty.
+- Linux, for `inktty serve`.
 - esbuild, only for `-lower` (see Options).
 
 ## Usage
@@ -70,6 +72,24 @@ This writes `inktty.html`. Serve it:
 and open `http://<your computer's LAN address>:7681/` in the e-reader's
 browser. Arguments to `serve.sh` go to ttyd, for example `./serve.sh -p 7682`.
 
+### Without ttyd: `inktty serve`
+
+`inktty serve` serves the page itself, with a Go port of ttyd 1.7.7's
+server (`internal/ttyd`), so it needs ttyd only once, to get the page. It
+takes a subset of ttyd's options, with the same names, so `serve.sh`'s
+command line works with it:
+
+```sh
+./inktty serve -I inktty.html -W -O \
+	-t rendererType=canvas -t cursorBlink=false \
+	-t disableResizeOverlay=true -t minimumContrastRatio=7 \
+	-t "theme=$(cat theme.json)" bash
+```
+
+`./inktty serve -h` lists the options. It is new and not tested on the
+device yet; `serve.sh` still uses ttyd. The differences from ttyd are
+listed in the package documentation of `internal/ttyd`.
+
 ## Options
 
 ```
@@ -90,7 +110,8 @@ The Kindle Scribe 3 doesn't need it, and it is not tested on an old browser.
 ## Diagnostics
 
 Each report is a request for `/__inktty/<seq>/<kind>/<text>`, which ttyd
-logs as `HTTP /__inktty/... - <address>` and answers with 404. The reports
+(and `inktty serve`) logs as `HTTP /__inktty/... - <address>` and answers
+with 404. The reports
 include script errors, the browser's user agent and feature level, the
 window size, and tabs opened and closed. They go only to the ttyd that
 serves the page. `-diag=false` turns them off.
@@ -101,7 +122,8 @@ serves the page. `-diag=false` turns them off.
 authentication and no TLS, and its `-W` option makes the shell writable:
 anyone who can reach the port gets a shell as the user who runs
 `serve.sh`. Use it only on a LAN you trust, don't forward the port, and
-stop it when you're done. Remote access is not covered yet.
+stop it when you're done. The same goes for `inktty serve`, which has no
+authentication or TLS either. Remote access is not covered yet.
 
 ## Trademarks
 
@@ -110,4 +132,5 @@ affiliates. inktty is not affiliated with or endorsed by Amazon.
 
 ## License
 
-BSD-style; see [LICENSE](LICENSE).
+BSD-style; see [LICENSE](LICENSE). `internal/ttyd` is derived from ttyd,
+which is MIT licensed; see [internal/ttyd/LICENSE-TTYD](internal/ttyd/LICENSE-TTYD).
