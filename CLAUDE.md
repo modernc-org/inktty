@@ -75,7 +75,9 @@ gofmt -l . && go vet ./...
   `session.go` one WebSocket client and its process; `pty_linux.go` the
   pty and the spawn; `options.go` `-t` and `-s` parsing. `LICENSE-TTYD` is
   ttyd's MIT license; files derived from ttyd say so in their header.
-- `serve.sh`: runs ttyd with `inktty.html` and the e-ink options.
+- `serve.sh`: runs `inktty serve` (ttyd with `INKTTY_SERVER=ttyd`) with
+  `inktty.html` and the e-ink options. Its arguments go to the server
+  before the command, so `./serve.sh -i lo -p 7699` keeps it on loopback.
 - `theme.json`: the light xterm theme `serve.sh` passes with `-t`.
 
 Invariants:
@@ -195,7 +197,8 @@ Measured with the reporter in December 2026:
 ## Diagnostics reporter (`head.html`)
 
 - Each report is an image beacon `GET /__inktty/<seq>/<kind>/<text>`. It
-  shows up in ttyd's own log as `HTTP /__inktty/...` and gets a 404.
+  shows up in the server's log (ttyd's or `inktty serve`'s) as
+  `HTTP /__inktty/...` and gets a 404.
 - The page origin is removed from `<text>`. Runs of characters outside
   ``[A-Za-z0-9._~!$'()*+,=:@-]`` become `_`, `..` becomes `.`, a leading `.`
   becomes `_`, and the text is cut at 400 characters.
@@ -423,10 +426,12 @@ terminal's size (`vv=993x805@389,bar=16px,term=1145px,size=112x75`).
     bottom line 75: each pan resized the terminal (see `place()` above),
     and vim, with a fixed top line, showed more lines the further the page
     was panned. Fixed the same evening, and drag scrolling added.
-- `serve.sh` still runs ttyd. The plan was to switch it to `inktty serve`
-  after the device test of the keyboard fit and the DOM renderer, so that
-  one test doesn't change too many things. Both are confirmed now; the
-  switch waits for the user.
+- `serve.sh` runs `inktty serve` since 2026-12-08, after the device tests
+  of the keyboard fit and the DOM renderer, so that one test doesn't
+  change too many things. Not yet used on the device. In headless Chrome
+  the bar's 35 checks pass with it, and `serve.sh` on loopback served
+  the page byte for byte with both servers. `INKTTY_SERVER=ttyd` switches
+  back.
 - `inktty serve` needs ttyd once to get the page (`inktty -url`), because
   the page isn't embedded. Embedding it means committing ttyd's built page
   (xterm.js, preact, and more; MIT) or building it from ttyd's `html/`.

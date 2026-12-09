@@ -43,17 +43,17 @@ instead (see below).
   shell, with wheel events in programs that use the mouse (vim with
   `mouse` set, mc), and with the arrow keys in other full-screen programs
   (less). Tapping still clicks.
-- **Light theme.** `serve.sh` starts ttyd with a black on white theme and
-  makes xterm.js darken text that has too little contrast. It also turns
-  off the cursor blink and ttyd's size overlay, to save e-ink redraws, and
-  the "Leave site?" dialog on reloads.
+- **Light theme.** `serve.sh` starts the server with a black on white
+  theme and makes xterm.js darken text that has too little contrast. It
+  also turns off the cursor blink and ttyd's size overlay, to save e-ink
+  redraws, and the "Leave site?" dialog on reloads.
 - **DOM renderer.** `serve.sh` uses xterm.js's DOM renderer. In Chrome at
   the device's size it took about 5 MB per terminal, where the canvas
   renderer took about 185 MB, and it was faster. `?rendererType=canvas` in
   the page's URL switches back.
 - **Diagnostics.** The device's browser has no developer tools, so the page
-  reports script errors and the browser's features back to ttyd, as
-  requests that show up in ttyd's log.
+  reports script errors and the browser's features back to the server,
+  as requests that show up in its log.
 
 ## Requirements
 
@@ -90,14 +90,15 @@ This writes `inktty.html`. Serve it:
 ```
 
 and open `http://<your computer's LAN address>:7681/` in the e-reader's
-browser. Arguments to `serve.sh` go to ttyd, for example `./serve.sh -p 7682`.
+browser. Arguments to `serve.sh` go to the server, for example
+`./serve.sh -p 7682`.
 
-### Without ttyd: `inktty serve`
+### `inktty serve`
 
-`inktty serve` serves the page itself, with a Go port of ttyd 1.7.7's
-server (`internal/ttyd`), so it needs ttyd only once, to get the page. It
-takes a subset of ttyd's options, with the same names, so `serve.sh`'s
-command line works with it:
+`serve.sh` serves the page with `inktty serve`, a Go port of ttyd 1.7.7's
+server (`internal/ttyd`), so ttyd is needed only once, to get the page.
+It takes a subset of ttyd's options, with the same names. `serve.sh` runs
+it like this:
 
 ```sh
 ./inktty serve -I inktty.html -W -O \
@@ -107,8 +108,9 @@ command line works with it:
 ```
 
 `./inktty serve -h` lists the options. It is new and not tested on the
-device yet; `serve.sh` still uses ttyd. The differences from ttyd are
-listed in the package documentation of `internal/ttyd`.
+device yet; `INKTTY_SERVER=ttyd ./serve.sh` runs ttyd instead, with the
+same options. The differences from ttyd are listed in the package
+documentation of `internal/ttyd`.
 
 ## Options
 
@@ -133,17 +135,17 @@ Each report is a request for `/__inktty/<seq>/<kind>/<text>`, which ttyd
 (and `inktty serve`) logs as `HTTP /__inktty/... - <address>` and answers
 with 404. The reports
 include script errors, the browser's user agent and feature level, the
-window size, and tabs opened and closed. They go only to the ttyd that
-serves the page. `-diag=false` turns them off.
+window size, and tabs opened and closed. They go only to the server of
+the page. `-diag=false` turns them off.
 
 ## Security
 
-**`serve.sh` is insecure.** ttyd then listens on all interfaces with no
-authentication and no TLS, and its `-W` option makes the shell writable:
-anyone who can reach the port gets a shell as the user who runs
-`serve.sh`. Use it only on a LAN you trust, don't forward the port, and
-stop it when you're done. The same goes for `inktty serve`, which has no
-authentication or TLS either. Remote access is not covered yet.
+**`serve.sh` is insecure.** Its server, `inktty serve` or ttyd, listens on
+all interfaces with no authentication and no TLS, and the `-W` option
+makes the shell writable: anyone who can reach the port gets a shell as
+the user who runs `serve.sh`. Use it only on a LAN you trust, don't
+forward the port, and stop it when you're done. Remote access is not
+covered yet.
 
 ## Trademarks
 
