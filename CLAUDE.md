@@ -57,6 +57,32 @@ gofmt -l . && go vet ./...
     raw mode and prints the hex of what it reads. ttyd needs `-W` for
     input.
 
+## Repository, releases and the GitHub mirror
+
+- gitlab.com/cznic/inktty is canonical, public since 2026-12-26. Push to
+  `origin` (GitLab) only.
+- github.com/modernc-org/inktty is a mirror: a GitLab push mirror, as for
+  modernc.org/sqlite (password auth with the user's GitHub token, which
+  GitLab masks; keep divergent refs on; all branches). The user added it
+  in GitLab's settings on 2026-12-26; its first update pushed `master`
+  and `v0.1.0` within seconds. With ogo, tags have taken about 3 minutes
+  longer than branches, so check with `git ls-remote
+  https://github.com/modernc-org/inktty` before relying on a tag there.
+- The README's table says GitHub takes issues and pull requests; they
+  are merged into GitLab by hand.
+- The GitHub repo has a description ending in "Official mirror of
+  gitlab.com/cznic/inktty - issues and PRs welcome here.", the homepage
+  https://pkg.go.dev/modernc.org/inktty and topics; GitLab has the same
+  description without that sentence. `.github/FUNDING.yml` gives the
+  GitHub mirror its Sponsor button.
+- Releases are annotated tags (`git tag -a vX.Y.Z -m vX.Y.Z`), as in
+  libc and ccgo. v0.1.0 (75de25f, 2026-12-26) is in the Go module proxy,
+  so `go install modernc.org/inktty@v0.1.0` works; the vanity path
+  `modernc.org/inktty` resolves to the GitLab repo.
+- The README follows sqlite's header (mirror table, Go Reference badge,
+  GitHub Sponsors line with `sponsors/heart.png`) without the LiberaPay
+  badges, at the user's request.
+
 ## Code map
 
 - `main.go`: `run()` calls `readPage`, then
@@ -88,8 +114,9 @@ gofmt -l . && go vet ./...
 - `theme.json`: the light xterm theme `serve.sh` passes with `-t`.
 - `logo.png`: 256x256, rendered from an SVG with headless Chrome; the SVG
   is `.private/logo.svg` (not committed).
-- `.github/FUNDING.yml`: the sponsor button for a GitHub mirror, the same
-  file as in modernc.org/sqlite.
+- `.github/FUNDING.yml`: the Sponsor button on the GitHub mirror, the
+  same file as in modernc.org/sqlite. `sponsors/heart.png` is sqlite's,
+  for the README.
 
 Invariants:
 
