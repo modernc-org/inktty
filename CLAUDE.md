@@ -76,9 +76,12 @@ gofmt -l . && go vet ./...
   description without that sentence. `.github/FUNDING.yml` gives the
   GitHub mirror its Sponsor button.
 - Releases are annotated tags (`git tag -a vX.Y.Z -m vX.Y.Z`), as in
-  libc and ccgo. v0.1.0 (75de25f, 2026-12-26) is in the Go module proxy,
-  so `go install modernc.org/inktty@v0.1.0` works; the vanity path
-  `modernc.org/inktty` resolves to the GitLab repo.
+  libc and ccgo. v0.1.0 (75de25f, 2026-12-26) and v0.2.0 (2026-12-26:
+  the `SameSite=Lax` cookie and the `/login` redirect, the mirror table
+  and the screenshot) are in the Go module proxy, so `go install
+  modernc.org/inktty@latest` works; the vanity path `modernc.org/inktty`
+  resolves to the GitLab repo. The README's status names no version, so
+  a release needs no README change.
 - The README follows sqlite's header (mirror table, Go Reference badge,
   GitHub Sponsors line with `sponsors/heart.png`) without the LiberaPay
   badges, at the user's request.

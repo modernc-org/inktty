@@ -20,7 +20,7 @@ in similar e-reader browsers that have no physical keyboard. It can also
 serve the terminal itself, with a login, so that you can reach your
 computer's shell from the e-reader away from home.
 
-**Status:** version 0.1.0, an early release. Used and tested on a Kindle
+**Status:** an early release. Used and tested on a Kindle
 Scribe 3, at home and remotely through Tailscale Funnel. Linux only (see
 Requirements).
 
