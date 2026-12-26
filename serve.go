@@ -42,12 +42,28 @@ subset of ttyd's, with the same names. Linux only.
                            away (default HUP)
   -w, --cwd DIR            working directory for the command
   -m, --max-clients N      most clients at a time (default 0: no limit)
+
+Login (not in ttyd), for a server reachable from the internet, such as
+behind Tailscale Funnel:
+
+  --auth FILE              require a login with the passphrase that
+                           "inktty passwd FILE" made
+  --origin URL             the address browsers use, such as
+                           https://pc.example.ts.net (required with
+                           --auth); only pages from it may log in and open
+                           the WebSocket, which replaces -O
+  --session D              how long a login lasts (default 720h)
 `
 
 // serveConfig is what "inktty serve" was asked to do.
 type serveConfig struct {
 	addr string // host:port to listen on
 	opts ttyd.Options
+
+	// With --auth.
+	auth    *authSecret
+	origin  string // as parseOrigin returns it
+	session time.Duration
 }
 
 // parseServeArgs parses the arguments of "inktty serve".
@@ -67,6 +83,9 @@ func parseServeArgs(args []string, stderr io.Writer) (*serveConfig, error) {
 		sig         string
 		cwd         string
 		maxClients  int
+		authFile    string
+		origin      string
+		session     time.Duration
 	)
 	// Each option has ttyd's short and long name.
 	for _, n := range []string{"p", "port"} {
@@ -99,6 +118,9 @@ func parseServeArgs(args []string, stderr io.Writer) (*serveConfig, error) {
 	for _, n := range []string{"m", "max-clients"} {
 		fs.IntVar(&maxClients, n, 0, "")
 	}
+	fs.StringVar(&authFile, "auth", "", "")
+	fs.StringVar(&origin, "origin", "", "")
+	fs.DurationVar(&session, "session", defaultSession, "")
 	if err := fs.Parse(args); err != nil {
 		return nil, err
 	}
@@ -110,12 +132,14 @@ func parseServeArgs(args []string, stderr io.Writer) (*serveConfig, error) {
 		return nil, errors.New("missing -I: the page to serve, such as inktty.html")
 	}
 	// As ttyd does for -I.
-	if strings.HasPrefix(index, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return nil, err
+	for _, p := range []*string{&index, &authFile} {
+		if strings.HasPrefix(*p, "~/") {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return nil, err
+			}
+			*p = filepath.Join(home, (*p)[2:])
 		}
-		index = filepath.Join(home, index[2:])
 	}
 	if port < 0 || port > 65535 {
 		return nil, fmt.Errorf("invalid port %d", port)
@@ -131,9 +155,35 @@ func parseServeArgs(args []string, stderr io.Writer) (*serveConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+	var secret *authSecret
+	switch {
+	case authFile != "":
+		if origin == "" {
+			return nil, errors.New("--auth needs --origin, the address browsers use, such as https://pc.example.ts.net")
+		}
+		if origin, err = parseOrigin(origin); err != nil {
+			return nil, err
+		}
+		if session < time.Minute {
+			return nil, fmt.Errorf("--session %v: too short", session)
+		}
+		if secret, err = readAuthFile(authFile); err != nil {
+			return nil, err
+		}
+		// The login checks the WebSocket's origin against --origin. ttyd's
+		// check compares it with the Host header, which a proxy in front,
+		// such as tailscaled, may change, and the request's scheme, which
+		// is http behind a proxy that terminates TLS.
+		checkOrigin = false
+	case origin != "":
+		return nil, errors.New("--origin is only used with --auth")
+	}
 
 	return &serveConfig{
-		addr: addr,
+		auth:    secret,
+		origin:  origin,
+		session: session,
+		addr:    addr,
 		opts: ttyd.Options{
 			Command:       fs.Args(),
 			Index:         index,
@@ -214,8 +264,16 @@ func serve(cfg *serveConfig) error {
 	srv.LogConfig()
 	logger.Printf(" Listening on port: %d (%s)", ln.Addr().(*net.TCPAddr).Port, ln.Addr())
 
+	var handler http.Handler = srv
+	if cfg.auth != nil {
+		handler = newAuthHandler(cfg.auth, cfg.origin, cfg.session, srv, logger)
+		logger.Printf(" Login: on, origin %s, sessions last %v", cfg.origin, cfg.session)
+	} else {
+		logger.Printf(" Login: off")
+	}
+
 	hs := &http.Server{
-		Handler:           srv,
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 		MaxHeaderBytes:    64 << 10,

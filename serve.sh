@@ -8,12 +8,16 @@
 # first (go build). INKTTY_SERVER=ttyd ./serve.sh runs ttyd instead, with
 # the same options.
 #
-# INSECURE, LAN-only proof of concept: the server listens on all
+# Without --auth, INSECURE, LAN-only: the server listens on all
 # interfaces with no authentication and no TLS, and -W makes the shell
 # writable. Anyone who can reach the port gets a shell as the user running
 # this script.
 #
 # Arguments are passed to the server before the command, e.g. -p 7682.
+# For remote access, with a login, on loopback, behind Tailscale Funnel
+# (see README.md):
+#
+#	./serve.sh -i lo --auth ~/.config/inktty/auth --origin https://pc.example.ts.net
 #
 # minimumContrastRatio makes xterm darken any text color, truecolor
 # included, that has less than this contrast with its cell's background
@@ -31,6 +35,19 @@
 set -eu
 dir=$(dirname "$0")
 theme=$(cat "$dir/theme.json")
+# ttyd 1.7.7 would take --auth for its --auth-header, warn about the
+# rest, and run anyway.
+if [ "${INKTTY_SERVER:-inktty}" = ttyd ]; then
+	for a; do
+		case $a in
+		-auth | -auth=* | --auth | --auth=* | -origin | -origin=* | --origin | --origin=* | \
+			-session | -session=* | --session | --session=*)
+			echo "serve.sh: $a needs inktty serve, not ttyd" >&2
+			exit 2
+			;;
+		esac
+	done
+fi
 set -- -I "$dir/inktty.html" -W -O \
 	-t rendererType=dom \
 	-t cursorBlink=false \

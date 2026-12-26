@@ -4,10 +4,11 @@ inktty makes the web terminal of [ttyd](https://github.com/tsl0922/ttyd)
 usable in the built-in browser of the Kindle Scribe (3rd generation), and in
 similar e-reader browsers that have no physical keyboard.
 
-**Status:** proof of concept, for a trusted LAN only (see Security). On the
-device, the terminal, the light theme, the key and tab bar, the fit above
-the on-screen keyboard, the DOM renderer, 8 tabs and drag scrolling are
-tested.
+**Status:** proof of concept. On the device, the terminal, the light
+theme, the key and tab bar, the fit above the on-screen keyboard, the DOM
+renderer, 8 tabs and drag scrolling are tested. `serve.sh` alone is for a
+trusted LAN only; the login for remote access (see Remote access) is new
+and not tested on the device yet.
 
 ## What it does
 
@@ -59,7 +60,7 @@ instead (see below).
 
 - ttyd 1.7.7. Other versions are not tested. inktty refuses a page whose
   structure it doesn't recognize.
-- Go 1.21 or newer to build inktty.
+- Go 1.24 or newer to build inktty.
 - Linux, for `inktty serve`.
 - esbuild, only for `-lower` (see Options).
 
@@ -112,6 +113,50 @@ device yet; `INKTTY_SERVER=ttyd ./serve.sh` runs ttyd instead, with the
 same options. The differences from ttyd are listed in the package
 documentation of `internal/ttyd`.
 
+### Remote access
+
+To reach the shell from anywhere, over public Wi-Fi or a phone's hotspot,
+`inktty serve` can require a login, and [Tailscale
+Funnel](https://tailscale.com/kb/1223/funnel) can give it a public HTTPS
+address. The e-reader needs no app or VPN for that, the router no port
+forward, and you no domain of your own. Funnel's relay forwards the
+encrypted connection; TLS ends in tailscaled on your computer, so
+Tailscale doesn't see the traffic.
+
+1. Make a passphrase. Only a hash of it is stored, so write it down now:
+
+   ```sh
+   ./inktty passwd ~/.config/inktty/auth
+   ```
+
+2. Install Tailscale on the computer and log in (`tailscale up`). Devuan
+   has no systemd, so start `tailscaled` from an init script of your own;
+   community scripts exist, none is tested here.
+
+3. Publish port 7681 with Funnel. The first time, the command tells you
+   how to turn on HTTPS certificates and Funnel for your tailnet. It
+   prints the public address, `https://<computer>.<tailnet>.ts.net/`:
+
+   ```sh
+   tailscale funnel --bg 7681
+   ```
+
+4. Serve on loopback only, with the login. The origin is that address:
+
+   ```sh
+   ./serve.sh -i lo --auth ~/.config/inktty/auth \
+   	--origin https://<computer>.<tailnet>.ts.net
+   ```
+
+5. Open the address in the e-reader's browser, log in, and bookmark it.
+
+Dashes, spaces and capitals don't matter in the passphrase. A login lasts
+30 days in that browser (`--session` changes it), or until you log out at
+`/logout`. `./inktty passwd -f ~/.config/inktty/auth` makes a new
+passphrase and ends every session; restart the server after it.
+`tailscale funnel status` shows what is published, and
+`tailscale funnel reset` stops it.
+
 ## Options
 
 ```
@@ -140,12 +185,30 @@ the page. `-diag=false` turns them off.
 
 ## Security
 
-**`serve.sh` is insecure.** Its server, `inktty serve` or ttyd, listens on
-all interfaces with no authentication and no TLS, and the `-W` option
-makes the shell writable: anyone who can reach the port gets a shell as
-the user who runs `serve.sh`. Use it only on a LAN you trust, don't
-forward the port, and stop it when you're done. Remote access is not
-covered yet.
+**`serve.sh` without `--auth` is insecure.** Its server, `inktty serve`
+or ttyd, listens on all interfaces with no authentication and no TLS, and
+the `-W` option makes the shell writable: anyone who can reach the port
+gets a shell as the user who runs `serve.sh`. Use it only on a LAN you
+trust, don't forward the port, and stop it when you're done.
+
+With `--auth` (see Remote access):
+
+- The Funnel address is public: anyone can find it (TLS certificates are
+  published in Certificate Transparency logs) and reach the login page.
+  Everything else needs a session: the terminal page, `/token`, the
+  WebSocket and the reports.
+- The passphrase is generated, 100 random bits. The auth file holds a
+  PBKDF2-SHA256 hash of it and the key that signs session cookies, and
+  the server refuses the file if others than its owner may read it.
+- The session cookie is `HttpOnly`, `Secure` (with an https origin) and
+  `SameSite=Strict`. Logins, logouts and WebSockets must come from the
+  `--origin` page. A client gets 5 failed logins per 15 minutes; behind
+  a proxy on loopback, such as tailscaled, the client is the last address
+  in `X-Forwarded-For`.
+- A logout ends the session in that browser only; a stolen cookie stays
+  good until it expires or `inktty passwd -f` changes the key.
+- Whoever logs in gets a shell as the user who runs the server. A
+  dedicated user without sudo limits what a stolen session can do.
 
 ## Trademarks
 

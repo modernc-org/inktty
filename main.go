@@ -33,7 +33,9 @@
 //
 //	inktty serve -I inktty.html -W bash
 //
-// Run "inktty serve -h" for its options.
+// Run "inktty serve -h" for its options. With --auth it requires a login
+// with a passphrase, which "inktty passwd <file>" makes, for remote access
+// behind a proxy such as Tailscale Funnel (see auth.go and README.md).
 //
 // With -lower, esbuild must be on PATH (or given with -esbuild):
 //
@@ -77,6 +79,9 @@ const (
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "serve" {
 		os.Exit(serveMain(os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "passwd" {
+		os.Exit(passwdMain(os.Args[2:]))
 	}
 
 	var (

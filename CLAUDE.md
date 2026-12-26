@@ -15,8 +15,9 @@ Linux only). README.md covers usage.
   targets the Kindle Scribe is fine.
 - Check claims against sources, code or tests, and say what is verified and
   what is not. Several facts below are marked as hypotheses.
-- `serve.sh` is an insecure, LAN-only proof of concept by design. Remote
-  access comes later (see Security).
+- `serve.sh` without `--auth` is an insecure, LAN-only proof of concept
+  by design. Remote access is `inktty serve --auth` on loopback behind
+  Tailscale Funnel (see Security), the user's choice of 2026-12-26.
 
 ## Build and test
 
@@ -30,6 +31,7 @@ gofmt -l . && go vet ./...
 - The tests need neither ttyd nor esbuild. `TestScriptsES5` parses the
   injected scripts with acorn at ES5. It runs only if `node` has the
   `acorn` module (Debian: `node-acorn`) and skips otherwise.
+- Go 1.24 or newer: `auth.go` uses `crypto/pbkdf2`.
 - `internal/ttyd`'s session tests need Linux. They run the test binary
   itself in a pty as the command (`helper` in `session_linux_test.go`),
   and take about 3 s.
@@ -65,10 +67,15 @@ gofmt -l . && go vet ./...
 - `head.html`: an ES5 script inserted right after `<head>`. It holds the
   polyfills, the `WebAssembly` stub and the diagnostics reporter.
 - `toolbar.js`: ES5, inserted after `head.html` unless `-toolbar=false`. It
-  holds the key and tab bar, and drag scrolling.
+  holds the key and tab bar, drag scrolling, and the deferred first focus.
 - `serve.go`: `inktty serve`. `parseServeArgs` maps ttyd's option names
-  (short and long) to `ttyd.Options`, `listenAddr` resolves `-i`/`-p`, and
-  `serve` runs an `http.Server` until SIGINT or SIGTERM.
+  (short and long) to `ttyd.Options`, plus `--auth`, `--origin` and
+  `--session`; `listenAddr` resolves `-i`/`-p`, and `serve` runs an
+  `http.Server` until SIGINT or SIGTERM.
+- `auth.go`: the login (`authHandler`, wrapping the `ttyd.Server`
+  handler) and `inktty passwd` (`passwdMain`). The auth file holds a
+  PBKDF2-SHA256 hash of a generated passphrase and an HMAC key for
+  session cookies.
 - `internal/ttyd`: the port of ttyd's server. Its package comment lists
   the protocol and every difference from ttyd 1.7.7. `server.go` has
   `Options`, `New`, the HTTP endpoints and the origin check;
@@ -103,8 +110,14 @@ Invariants:
   queue (`queueInput`, `writePTY`): a command that doesn't read may be
   blocked on output that waits for the client's RESUME
   (`TestInputBacklogWhilePaused`).
-- Auth and TLS, when they come, wrap the `ttyd.Server` handler in the main
-  package; `internal/ttyd` keeps only what ttyd itself does.
+- Auth wraps the `ttyd.Server` handler in the main package (`auth.go`);
+  `internal/ttyd` keeps only what ttyd itself does. With `--auth`, ttyd's
+  `-O` check (Origin against Host) is off, because a proxy may change the
+  Host and the scheme; the login checks Origin against `--origin`
+  instead. TLS is the proxy's (tailscaled's) job.
+- The login pages must not send `Referrer-Policy: no-referrer`: Chrome
+  then posts forms with `Origin: null`, and the login refuses every
+  attempt (checked in headless Chrome).
 
 ## Why ttyd's page needs rewriting
 
@@ -191,6 +204,46 @@ Measured with the reporter in December 2026:
   August 2026 there was no jailbreak for 3rd-gen Scribes, so the stock
   browser is the only route.
 - There are no developer tools, so diagnostics go back to the server.
+- On 2026-12-26, the first device test with `inktty serve`: a reload with
+  the keyboard open left the keyboard's area empty. The browser reported
+  the keyboard (`vv=993x805`), and the bar sat above an empty area.
+  Tapping that area showed the keyboard for a moment, then it closed;
+  tapping the terminal brought it back, drawn. It happened on both such
+  reloads; a first load with the keyboard closed was fine.
+  - With `inktty serve` the terminal connected, and ttyd's page focuses
+    it then, about 0.3 s after the reload began, because the page came
+    from the browser's cache (304, see `internal/ttyd`). With ttyd, which
+    sends the page with `no-store`, it took 0.85 to 2.1 s. ttyd's logs
+    show the keyboard closing and opening again within seconds after 3 of
+    6 reloads with the keyboard open: perhaps the same thing, worked
+    around, or deliberate.
+  - A first guess, that the early focus raced the old keyboard's closing,
+    was wrong. With the first focus deferred to 1.5 s, the first load was
+    still fine, but a reload still left the area empty. The reports
+    showed why: at the new page's first focus, 0.32 s after the reload,
+    the keyboard was already up (`vv=993x805`) with nothing focused, and
+    still at 1.5 s. So the keyboard survives the reload, undrawn, and a
+    focus alone doesn't draw it.
+  - Tried next, on the device the same day: for such a stale keyboard,
+    focus, blur, wait for the keyboard to close, focus; and a blur on
+    `pagehide`. Neither worked: the new page still started with the
+    keyboard up, and after the blur it stayed up for the full 2 s wait
+    (`focus/refocused,timeout`). So the new page can't close it. A blur
+    does close the keyboard on a live page (the bar's tab switch, every
+    time in the logs), but by `pagehide` Chrome has already taken the
+    focus away (seen in headless Chrome), so that blur did nothing.
+  - Then: the terminal blurs on `beforeunload`, which runs while the old
+    page is still live, when the reload starts. On the device (14:37) it
+    didn't help either: the reload still inherited the open keyboard
+    (`focus/stale`). `vk=false`: no VirtualKeyboard API, so a page can't
+    show or hide the keyboard there. The blur is kept; it is harmless.
+  - After the user cleared the browser's history (14:36), the page's own
+    focus no longer opened the keyboard: the first load and reloads came
+    up with the keyboard closed and only the bar, and a tap on the
+    terminal opened it. The user prefers that. A reload with the keyboard
+    open still leaves its area empty until a tap.
+  - The user's decision (2026-12-26): keep this behavior; usable, if not
+    perfect.
 - E-ink: avoid needless redraws (cursor blink off, no resize overlay, no
   spinners).
 
@@ -206,8 +259,8 @@ Measured with the reporter in December 2026:
   the served HTML file), `stack`, `rejection`, `console` (wraps
   `console.error`), `chromium`, `env`, `ua`, `load`, and `state` (5 s
   after load: `.xterm` present, number of canvases, bar present). From
-  `toolbar.js` come `tab` (`open,<n>,tabs=<count>` and `close,...`) and
-  `viewport`.
+  `toolbar.js` come `tab` (`open,<n>,tabs=<count>` and `close,...`),
+  `viewport`, `drag` and `focus`.
 - `chromium/min=..,max=..,missing=...` comes from syntax and API checks,
   each tied to the Chrome version that shipped the feature, from 66 to 122.
   They run before the polyfills, so the polyfills don't hide anything.
@@ -293,6 +346,23 @@ Measured with the reporter in December 2026:
   pen, from the last `pointerdown`; Chrome has no `Touch.touchType`).
   On the device, the reports from vim (`mouse=drag,buffer=alternate`) and
   from the shell (`mouse=none,buffer=normal`) both said `touch`.
+- First focus (`deferFirstFocus()`, in every frame): ttyd's page focuses
+  its terminal when the WebSocket opens, which opens the keyboard. That
+  first `term.focus()` waits until `FOCUS_EARLIEST` (1.5 s) after the page
+  started loading (`performance.now()`), for the undrawn keyboard after a
+  reload (see the Kindle section). The terminal is caught with an
+  accessor on `window.term`, defined before ttyd's script runs, which
+  wraps the instance's `focus` once; later calls, such as the bar's on a
+  tab switch, go straight to xterm. A tab that is hidden by then doesn't
+  take the focus: a frame's textarea can take it under `visibility:hidden`,
+  and typing would go to a tab nobody sees. Hidden means a frame without
+  `inktty-on`, or tab 1 while a frame has it. Each page blurs its
+  terminal on `beforeunload`, so that a reload doesn't inherit the
+  keyboard (see the Kindle section). Reports:
+  `focus/first,at=..,wait=..,vv=..`, then `focus/done,focused=..,vv=..` or
+  `skipped,hidden`, and `focus/stale,vv=..,vk=..` if the keyboard was up
+  with nothing focused anyway (top page only; `vk`: whether the browser
+  has the VirtualKeyboard API).
 - The bar has `touch-action:pan-x`: it can scroll sideways but doesn't
   pan the page.
 - `viewport` reports, debounced and sent only on change, record what the
@@ -371,6 +441,20 @@ serving `inktty.html` with `-I`:
   purpose made the right tests fail: PAUSE as a no-op, blocking pty
   writes in the read loop, and closing at once on exit.
 
+The login (`--auth`), on 2026-12-26, in headless Chrome 156 (jitless,
+Kindle-sized) against `inktty serve` on loopback with origin
+`http://127.0.0.1:7699`, 14 checks (`.private/harness/authtest.sh`):
+the form at `/`, a wrong passphrase refused without a cookie, the right
+one typed in capitals with spaces, the terminal connected, the cookie
+`HttpOnly` and `SameSite=Strict` with the session's lifetime and hidden
+from scripts, a tab connected, input reaching the command, a reload still
+logged in, logout back to the form with the cookie gone and `/token` 401.
+With curl and no session: `/` 200 (the form), `/token` 401, `/ws` 401,
+a login without Origin 403. With `Referrer-Policy: no-referrer` the
+login failed with `Origin "null"`, as expected. The bar's 40 checks
+still pass with `inktty serve` without `--auth`. Not tested: `Secure`
+cookies (needs an https origin), Tailscale Funnel itself, the device.
+
 On the device: the page, the light theme and the speed are confirmed. On
 2026-12-08 the bar and the tabs worked there too: the bar sat above the
 on-screen keyboard, the buttons kept the keyboard open, and the keys and
@@ -385,7 +469,15 @@ resize per keyboard change, and hidden tabs neither resized nor marked. A
 separate probe reloaded the page after a key press: with
 `disableLeaveAlert` no dialog, without it one. With drag scrolling, the
 pan fix, the poll and 8 tabs, the checks are 35, passing with both
-renderers; the drags are CDP touch events with touch emulation.
+renderers; the drags are CDP touch events with touch emulation. With the
+deferred first focus they are 38, passing with ttyd and with `inktty
+serve`; the check that a new tab hidden at once doesn't take the focus
+failed before the guard for hidden tabs. With the reload check they are
+40. The harness's fake keyboard models the device: it survives a reload,
+undrawn and stuck, if the terminal still has the focus after the page's
+`beforeunload` handlers; otherwise it opens 200 ms after a focus and
+closes 200 ms after a blur. The check fails when the terminal's `blur` is
+made a no-op (`UITEST_NOBLUR=1`).
 
 Device test of 2026-12-08, late evening (serve.sh with ttyd, the DOM
 renderer, the page reloaded to get the new `inktty.html`), reported by the
@@ -399,6 +491,16 @@ terminal's size (`vv=993x805@389,bar=16px,term=1145px,size=112x75`).
 
 ## Open questions and next steps
 
+- Remote access, to test with the user (they install Tailscale and turn
+  on Funnel; outward-facing, so not for an agent): `serve.sh -i lo
+  --auth ... --origin https://<computer>.<tailnet>.ts.net` behind
+  `tailscale funnel --bg 7681`, then the login on the device over the
+  phone's hotspot. Things to read in the log: the `Host` and
+  `X-Forwarded-For` that tailscaled sends (logged on every login; not
+  verified whether Funnel adds `X-Forwarded-For`; without it all clients
+  are one for the login limit), and that the WebSocket works through
+  Funnel. Also: does the device's browser offer to save the passphrase,
+  and does it keep the 30-day cookie.
 - The glitch after quick keyboard changes (below) didn't show up in the
   late evening test, and its log points to viewport changes without an
   event, which the poll now catches (see Key and tab bar). Watch for it
@@ -428,10 +530,14 @@ terminal's size (`vv=993x805@389,bar=16px,term=1145px,size=112x75`).
     was panned. Fixed the same evening, and drag scrolling added.
 - `serve.sh` runs `inktty serve` since 2026-12-08, after the device tests
   of the keyboard fit and the DOM renderer, so that one test doesn't
-  change too many things. Not yet used on the device. In headless Chrome
-  the bar's 35 checks pass with it, and `serve.sh` on loopback served
-  the page byte for byte with both servers. `INKTTY_SERVER=ttyd` switches
-  back.
+  change too many things. In headless Chrome the bar's checks pass with
+  it, and `serve.sh` on loopback served the page byte for byte with both
+  servers. `INKTTY_SERVER=ttyd` switches back. First device test on
+  2026-12-26: the undrawn keyboard after a reload (see the Kindle
+  section); the rest of that test is pending.
+- Still to test on the device with `inktty serve`: tabs, a reload with
+  tabs open, `exit` in a shell, idling. (The keyboard after a reload is
+  settled; see the Kindle section.)
 - `inktty serve` needs ttyd once to get the page (`inktty -url`), because
   the page isn't embedded. Embedding it means committing ttyd's built page
   (xterm.js, preact, and more; MIT) or building it from ttyd's `html/`.
@@ -448,26 +554,54 @@ terminal's size (`vv=993x805@389,bar=16px,term=1145px,size=112x75`).
 ## Security
 
 - The page is a remote shell; design it as one.
-- `serve.sh` listens on all interfaces with no authentication and no TLS,
-  and `-W` makes the shell writable. That's acceptable only for a LAN-only
-  proof of concept. The decision was to make that work first and plan
-  remote access afterwards.
-- For remote access: the Kindle can't run a VPN client. Candidates are a
-  Cloudflare Tunnel with Cloudflare Access (test the login flow in the
-  Kindle browser) or a reverse proxy with TLS and inktty's own auth. It's
-  unknown whether the Kindle browser accepts self-signed certificates or
-  shows HTTP Basic auth prompts; a real domain with a Let's Encrypt DNS-01
-  certificate is the alternative to self-signed. Use cookie session auth
-  (HttpOnly, Secure, SameSite=Strict), check `Origin` on WebSocket upgrades
-  (`serve.sh` passes `-O`), and rate-limit logins. Run the shell as a
-  dedicated user without sudo, or in a container.
+- `serve.sh` without `--auth` listens on all interfaces with no
+  authentication and no TLS, and `-W` makes the shell writable. That's
+  acceptable only on a LAN.
+- Remote access, chosen by the user on 2026-12-26: Tailscale Funnel in
+  front of `inktty serve --auth` on loopback. Why: the Kindle can't run a
+  VPN client; Funnel works from any network (public Wi-Fi, the phone's
+  hotspot), needs no router change, domain or phone app, and its relay
+  can't decrypt (TLS ends in tailscaled). Funnel is on every plan, in
+  beta, on ports 443, 8443 and 10000 (Tailscale's docs, checked
+  2026-12-26). Rejected: a relay on the phone (Tailscale and socat in
+  Termux; the Kindle would always need the hotspot), Cloudflare's
+  protected quick tunnels (`--allowed-mail`, no account, since
+  2026-10-02; but the address changes on every start, and Cloudflare
+  sees the plaintext).
+- The login (`auth.go`):
+  - A generated passphrase, 20 characters of 5 bits in groups of 4,
+    normalized (letters and digits only, lowercased) before PBKDF2-SHA256
+    with 600000 iterations, compared in constant time. The auth file is
+    refused unless only its owner may read it.
+  - Session cookie: `v1.<expiry>.<HMAC-SHA256>`, `HttpOnly`, `SameSite=
+    Strict`, `Secure` with an https origin, 30 days by default. No server
+    state, so a logout clears only that browser's cookie; `inktty passwd
+    -f` changes the HMAC key and so ends every session.
+  - Without a session: `/` shows the login form, everything else gets
+    401, the WebSocket included. Login, logout and WebSocket need the
+    `--origin` Origin (login CSRF and cross-site WebSocket hijacking).
+  - Limits: 5 failed logins per client per 15 minutes, and 2 passphrase
+    checks at a time (PBKDF2 costs CPU). No limit for all clients
+    together: 100 bits can't be guessed online, and a global limit would
+    let anyone lock the user out. Behind a loopback proxy the client is
+    the last `X-Forwarded-For` entry.
+  - The login pages have no script and send a strict CSP, `X-Frame-
+    Options: DENY` and `no-store`.
+- Still worth doing: run the shell as a dedicated user without sudo, or
+  in a container.
 - ttyd 1.7.7 compares credentials with `strcmp`, keeps WebSocket
   fragments in an unbounded buffer before checking auth, and sends no
-  framing headers. `inktty serve` has no auth yet; it limits message sizes
-  and sends `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`.
+  framing headers. `inktty serve` checks the session before the WebSocket
+  upgrade, limits message sizes and sends `frame-ancestors 'self'` and
+  `X-Frame-Options: SAMEORIGIN`.
 - The ttyd 1.7.7 static binary tested here reports MbedTLS 2.28.5. That
   branch stopped getting fixes at the end of 2024, so don't leave it
   reachable long term.
+- ttyd 1.7.7 takes `--auth` as an abbreviation of `--auth-header`
+  (getopt_long), only warns about an unknown `--origin`, and then runs,
+  with the leftover value as the start of its command (checked on
+  loopback). So `serve.sh` refuses `--auth`, `--origin` and `--session`
+  with `INKTTY_SERVER=ttyd`.
 
 ## References
 
