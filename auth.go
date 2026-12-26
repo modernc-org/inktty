@@ -351,6 +351,14 @@ func (a *authHandler) validSession(r *http.Request) bool {
 	return err == nil && a.secret.validToken(c.Value, a.now())
 }
 
+// whyNoSession says, for the log, why r has no valid session.
+func whyNoSession(r *http.Request) string {
+	if _, err := r.Cookie(sessionCookie); err != nil {
+		return "no cookie"
+	}
+	return "cookie invalid or expired"
+}
+
 func (a *authHandler) sameOrigin(r *http.Request) bool {
 	o, err := parseOrigin(r.Header.Get("Origin"))
 	return err == nil && o == a.origin
@@ -380,6 +388,7 @@ func (a *authHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if !a.validSession(r) {
 		if r.URL.Path == "/" && (r.Method == http.MethodGet || r.Method == http.MethodHead) && !isWebSocket(r) {
+			a.logf(r, "login form: %s, Sec-Fetch-Site %q", whyNoSession(r), r.Header.Get("Sec-Fetch-Site"))
 			a.page(w, http.StatusOK, loginForm(""))
 			return
 		}
@@ -403,6 +412,10 @@ func (a *authHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (a *authHandler) serveLogin(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
+		if a.validSession(r) { // a bookmark of the form, say
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
 		a.page(w, http.StatusOK, loginForm(""))
 		return
 	}
@@ -441,6 +454,13 @@ func (a *authHandler) serveLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	a.limit.succeed(name)
 	a.logf(r, "login ok (Host %q, X-Forwarded-For %q)", r.Host, r.Header.Values("X-Forwarded-For"))
+	// Lax, not Strict: a browser doesn't send a Strict cookie when a link
+	// on another site leads to the page, such as a favorite on the
+	// browser's home page, so the user had to log in again. Lax sends it
+	// with such a top-level GET, never with another site's POST,
+	// subrequest or frame, and the login, the logout and the WebSocket
+	// check the Origin anyway. Another site can open the page, but can't
+	// read it or type into the shell.
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    a.secret.sessionToken(now.Add(a.session)),
@@ -448,7 +468,7 @@ func (a *authHandler) serveLogin(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   int(a.session / time.Second),
 		HttpOnly: true,
 		Secure:   strings.HasPrefix(a.origin, "https:"),
-		SameSite: http.SameSiteStrictMode,
+		SameSite: http.SameSiteLaxMode,
 	})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
@@ -472,7 +492,7 @@ func (a *authHandler) serveLogout(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   -1,
 		HttpOnly: true,
 		Secure:   strings.HasPrefix(a.origin, "https:"),
-		SameSite: http.SameSiteStrictMode,
+		SameSite: http.SameSiteLaxMode,
 	})
 	a.logf(r, "logout")
 	http.Redirect(w, r, "/", http.StatusSeeOther)

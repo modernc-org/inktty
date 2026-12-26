@@ -214,8 +214,14 @@ func TestAuthHandler(t *testing.T) {
 		t.Fatalf("login: %d, cookies %v", code, cookies)
 	}
 	c := cookies[0]
-	if c.Name != sessionCookie || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteStrictMode || c.MaxAge != 3600 || c.Path != "/" {
+	if c.Name != sessionCookie || !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode || c.MaxAge != 3600 || c.Path != "/" {
 		t.Errorf("cookie %+v", c)
+	}
+	if code, _, _ := at.do("GET", "/login", "", "", cookies, false); code != 303 {
+		t.Errorf("GET /login with a session: %d, want a redirect to /", code)
+	}
+	if code, body, _ := at.do("GET", "/login", "", "", nil, false); code != 200 || !strings.Contains(body, `action="/login"`) {
+		t.Errorf("GET /login without a session: %d %q", code, body)
 	}
 
 	// With the session.
