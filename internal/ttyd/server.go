@@ -31,8 +31,12 @@
 //     connection closes, for up to drainTimeout.
 //   - The command must exist and the working directory must be a directory
 //     when the server starts.
-//   - The page is sent with Cache-Control: no-cache and may only be framed
-//     by its own origin (frame-ancestors 'self' and X-Frame-Options).
+//   - The page is sent with Cache-Control: no-cache and Last-Modified, so a
+//     reload can get 304 Not Modified and load from the browser's cache;
+//     ttyd sends no-store, and so the whole page every time. It may only be
+//     framed by its own origin (frame-ancestors 'self' and X-Frame-Options).
+//   - The log shows request paths escaped, as sent; ttyd's shows them
+//     decoded, with a '+' as a space.
 //   - Messages are limited: 4 KiB until the command starts, then 1 MiB.
 //   - Only these ttyd options exist: -p, -i (an interface name or an IPv4
 //     address; no Unix sockets), -I (required), -W, -O, -t, -T, -s, -w and

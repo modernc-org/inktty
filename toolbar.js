@@ -32,6 +32,13 @@
  * Drag scrolling, in every terminal: a vertical drag with one finger or
  * the pen scrolls the terminal, as a mouse wheel would, and the page
  * stays where it is.
+ *
+ * First focus, in every terminal: ttyd's page focuses its terminal, and
+ * with it opens the on-screen keyboard, when its WebSocket opens. That
+ * first focus waits until FOCUS_EARLIEST after the page started loading,
+ * and a tab hidden by then doesn't take it. When the page starts to go
+ * away, as on a reload, the terminal gives up the focus, so that the
+ * keyboard closes and the next page doesn't inherit it.
  */
 (function () {
   'use strict';
@@ -40,7 +47,11 @@
   // vim scrolls 3 lines per step by default ('mousescroll'), so the text
   // follows the finger.
   var WHEEL_ROWS = 3;
+  // The page's own first focus of its terminal waits until this long after
+  // the page started loading, giving a keyboard that is closing time to go.
+  var FOCUS_EARLIEST = 1500; // ms
 
+  deferFirstFocus(); // in a tab's iframe too
   dragScroll(); // in a tab's iframe too
   if (window.top !== window) return; // a tab's iframe: no bar of its own
 
@@ -474,5 +485,111 @@
     var end = function () { drag = null; };
     window.addEventListener('touchend', end, true);
     window.addEventListener('touchcancel', end, true);
+  }
+
+  // deferFirstFocus makes the first focus() of this page's terminal wait
+  // until FOCUS_EARLIEST ms after the page started loading, and drops it
+  // if the tab is hidden by then. ttyd's page makes that call itself when
+  // its WebSocket opens; later calls, such as the bar's when a tab is
+  // shown, are left alone. window.term gets an accessor before ttyd's
+  // script runs, so the terminal can be caught when the page assigns it.
+  //
+  // On the device, a reload with the keyboard open kept the keyboard: the
+  // new page started with the visual viewport shrunk and nothing focused,
+  // but the keyboard wasn't drawn. Neither a focus nor a blur from the new
+  // page changed it, nor a blur on pagehide: only taps did. A blur on a
+  // live page closes the keyboard (the bar's tab switch does it), so the
+  // terminal gives up the focus on beforeunload, when a reload starts. On
+  // the device that didn't help either, but it is harmless. (If ttyd's
+  // "Leave site?" dialog is on and the user stays, the terminal stays
+  // unfocused until tapped; serve.sh turns the dialog off.)
+  //
+  // Reports: focus/first (when, and the visual viewport then), then
+  // focus/done or focus/skipped,hidden; focus/stale if the keyboard was up
+  // with nothing focused anyway, with vk: whether the browser has the
+  // VirtualKeyboard API, which could show and hide it.
+  function deferFirstFocus() {
+    var term;
+
+    function viewport() {
+      var vv = window.top.visualViewport;
+      return vv ? Math.round(vv.width) + 'x' + Math.round(vv.height) + '@' + Math.round(vv.offsetTop) : 'none';
+    }
+
+    // shown reports whether this page's terminal is the active tab's. A
+    // hidden tab must not take the focus: typing would go to a tab nobody
+    // sees. Hidden tabs are frames without the class inktty-on, and tab 1,
+    // the top page's own terminal, is covered when a frame has it.
+    function shown() {
+      try {
+        if (window.top === window) return !document.querySelector('iframe.inktty-tab.inktty-on');
+        var f = window.frameElement;
+        return !f || /(^| )inktty-on( |$)/.test(f.className);
+      } catch (e) {
+        return true;
+      }
+    }
+
+    // keyboardUp reports whether the visual viewport is shrunk, as by the
+    // on-screen keyboard, while the page isn't zoomed.
+    function keyboardUp() {
+      var vv = window.visualViewport;
+      return !!vv && Math.abs(vv.scale - 1) < 0.01 && vv.height < window.innerHeight - 100;
+    }
+
+    // stale reports a keyboard that is up while nothing in the top page has
+    // the focus: one left over from the page before a reload.
+    function stale() {
+      var a = document.activeElement;
+      return window.top === window && keyboardUp() &&
+        (!a || a === document.body || a === document.documentElement);
+    }
+
+    function wrap(t) {
+      var focus = t.focus;
+      t.focus = function () {
+        delete t.focus; // back to xterm's own
+        var args = arguments;
+        var at = Math.round(performance.now());
+        var wait = FOCUS_EARLIEST - at;
+        report('focus', 'first,at=' + at + 'ms,wait=' + Math.max(0, wait) + 'ms,vv=' + viewport());
+        var go = function () {
+          if (t.textarea && document.activeElement === t.textarea) return; // a tap came first
+          if (!shown()) {
+            report('focus', 'skipped,hidden');
+            return;
+          }
+          if (stale()) report('focus', 'stale,vv=' + viewport() + ',vk=' + ('virtualKeyboard' in navigator));
+          focus.apply(t, args);
+          if (wait > 0) {
+            report('focus', 'done,focused=' + (!!t.textarea && document.activeElement === t.textarea) +
+              ',vv=' + viewport());
+          }
+        };
+        if (wait > 0) {
+          setTimeout(go, wait);
+        } else {
+          go();
+        }
+      };
+    }
+
+    try {
+      Object.defineProperty(window, 'term', {
+        configurable: true,
+        enumerable: true,
+        get: function () { return term; },
+        set: function (t) {
+          term = t;
+          if (t && typeof t.focus === 'function' && !Object.prototype.hasOwnProperty.call(t, 'focus')) wrap(t);
+        }
+      });
+    } catch (e) {
+      // window.term stays a plain property, and the focus isn't deferred.
+    }
+
+    window.addEventListener('beforeunload', function () {
+      if (term && typeof term.blur === 'function') term.blur();
+    });
   }
 })();
