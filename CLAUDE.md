@@ -112,11 +112,13 @@ gofmt -l . && go vet ./...
   `inktty.html` and the e-ink options. Its arguments go to the server
   before the command, so `./serve.sh -i lo -p 7699` keeps it on loopback.
 - `theme.json`: the light xterm theme `serve.sh` passes with `-t`.
-- `screenshot.png`: the device's own screenshot of 2026-12-08 (vim on
-  `inktty.html`, served by ttyd over the LAN), with the host in the
-  address bar covered by a black box, scaled to 1000 px wide, 16 grays.
-  The README shows it at 500 px. The raw screenshot, with the address,
-  stays out of the repository.
+- `screenshot.png`: the device's own screenshot of 2026-12-26 (mc in the
+  repository, `inktty serve` through Tailscale Funnel), scaled to 1000 px
+  wide, 16 grays. Black boxes cover the machine and tailnet names in the
+  address bar (`https://` and `.ts.net/` stay) and user@host in the
+  shell prompt. The README shows it at 500 px. Raw screenshots stay out
+  of the repository: they show the Funnel address. (7ce7c59 had an older
+  one, vim over the LAN, with the LAN address covered.)
 - `logo.png`: 256x256, rendered from an SVG with headless Chrome; the SVG
   is `.private/logo.svg` (not committed).
 - `.github/FUNDING.yml`: the Sponsor button on the GitHub mirror, the

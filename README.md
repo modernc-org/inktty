@@ -24,10 +24,10 @@ computer's shell from the e-reader away from home.
 Scribe 3, at home and remotely through Tailscale Funnel. Linux only (see
 Requirements).
 
-<img src="screenshot.png" alt="vim in the Kindle Scribe 3's browser, with the key and tab bar above the on-screen keyboard" width="500">
+<img src="screenshot.png" alt="mc in the Kindle Scribe 3's browser, with the key and tab bar above the on-screen keyboard" width="500">
 
-*vim in the Kindle Scribe 3's browser, in the light theme, with inktty's
-key and tab bar above the on-screen keyboard.*
+*mc in the Kindle Scribe 3's browser, served by `inktty serve` through
+Tailscale Funnel, with the key and tab bar above the on-screen keyboard.*
 
 ## What it does
 
