@@ -1,5 +1,19 @@
 # inktty
 
+[![Go Reference](https://pkg.go.dev/badge/modernc.org/inktty.svg)](https://pkg.go.dev/modernc.org/inktty)
+
+The repository you are currently viewing might be a mirror. Please review the guidelines below based on where you are viewing this:
+
+| Platform | Role | Contributing Guidelines |
+| :--- | :--- | :--- |
+| **GitLab** | **Primary Source** | This is the canonical repository (`cznic/inktty`), where development happens. |
+| **GitHub** | **Mirror** | This is a mirror (`modernc-org/inktty`). We **do accept** Issues and Pull Requests here for your convenience! <br> *Note: PRs submitted here will be manually merged into the GitLab source, so please allow extra time for processing.* |
+
+![heart](sponsors/heart.png "heart")
+[Github Sponsors Account](https://github.com/sponsors/j-modernc-org) /  j-modernc-org
+
+---
+
 inktty makes the web terminal of [ttyd](https://github.com/tsl0922/ttyd)
 usable in the built-in browser of the Kindle Scribe (3rd generation), and
 in similar e-reader browsers that have no physical keyboard. It can also
