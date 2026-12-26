@@ -86,6 +86,10 @@ gofmt -l . && go vet ./...
   `inktty.html` and the e-ink options. Its arguments go to the server
   before the command, so `./serve.sh -i lo -p 7699` keeps it on loopback.
 - `theme.json`: the light xterm theme `serve.sh` passes with `-t`.
+- `logo.png`: 256x256, rendered from an SVG with headless Chrome; the SVG
+  is `.private/logo.svg` (not committed).
+- `.github/FUNDING.yml`: the sponsor button for a GitHub mirror, the same
+  file as in modernc.org/sqlite.
 
 Invariants:
 
@@ -443,12 +447,13 @@ serving `inktty.html` with `-I`:
 
 The login (`--auth`), on 2026-12-26, in headless Chrome 156 (jitless,
 Kindle-sized) against `inktty serve` on loopback with origin
-`http://127.0.0.1:7699`, 14 checks (`.private/harness/authtest.sh`):
+`http://127.0.0.1:7699`, 15 checks (`.private/harness/authtest.sh`):
 the form at `/`, a wrong passphrase refused without a cookie, the right
 one typed in capitals with spaces, the terminal connected, the cookie
-`HttpOnly` and `SameSite=Strict` with the session's lifetime and hidden
+`HttpOnly` and `SameSite=Lax` with the session's lifetime and hidden
 from scripts, a tab connected, input reaching the command, a reload still
-logged in, logout back to the form with the cookie gone and `/token` 401.
+logged in, a link from another site still logged in (fails with
+Strict), logout back to the form with the cookie gone and `/token` 401.
 With curl and no session: `/` 200 (the form), `/token` 401, `/ws` 401,
 a login without Origin 403. With `Referrer-Policy: no-referrer` the
 login failed with `Origin "null"`, as expected. The bar's 40 checks
@@ -458,7 +463,9 @@ cookies (needs an https origin), Tailscale Funnel itself, the device.
 On the device: the page, the light theme and the speed are confirmed. On
 2026-12-08 the bar and the tabs worked there too: the bar sat above the
 on-screen keyboard, the buttons kept the keyboard open, and the keys and
-tabs did what they should. `inktty serve` hasn't been used on the device.
+tabs did what they should. `inktty serve`, with the login and through
+Tailscale Funnel, works on the device since 2026-12-26 (see Open
+questions).
 
 Added after that device test, and confirmed on the device the same evening
 (see Open questions): the fit above the keyboard, the tab limit, the reuse
@@ -491,16 +498,17 @@ terminal's size (`vv=993x805@389,bar=16px,term=1145px,size=112x75`).
 
 ## Open questions and next steps
 
-- Remote access, to test with the user (they install Tailscale and turn
-  on Funnel; outward-facing, so not for an agent): `serve.sh -i lo
-  --auth ... --origin https://<computer>.<tailnet>.ts.net` behind
-  `tailscale funnel --bg 7681`, then the login on the device over the
-  phone's hotspot. Things to read in the log: the `Host` and
-  `X-Forwarded-For` that tailscaled sends (logged on every login; not
-  verified whether Funnel adds `X-Forwarded-For`; without it all clients
-  are one for the login limit), and that the WebSocket works through
-  Funnel. Also: does the device's browser offer to save the passphrase,
-  and does it keep the 30-day cookie.
+- Remote access works on the device (2026-12-26, the user set up
+  Tailscale and Funnel; outward-facing, so not for an agent): `serve.sh
+  -i lo --auth ... --origin https://<computer>.<tailnet>.ts.net` behind
+  `tailscale funnel --bg 7681`. The login, the terminal and its
+  WebSocket work through Funnel, the session survives a short sleep, and
+  with Lax, Home then a favorite no longer asks for the passphrase. "Good
+  enough for my personal purposes" (the user), released as v0.1.0. Not
+  yet reported: the phone's hotspot (which network was used isn't
+  known), whether the cookie lasts the 30 days, and the `Host` and
+  `X-Forwarded-For` tailscaled sends (logged on every login; without
+  `X-Forwarded-For` all clients are one for the login limit).
 - The glitch after quick keyboard changes (below) didn't show up in the
   late evening test, and its log points to viewport changes without an
   event, which the poll now catches (see Key and tab bar). Watch for it
@@ -574,9 +582,21 @@ terminal's size (`vv=993x805@389,bar=16px,term=1145px,size=112x75`).
     with 600000 iterations, compared in constant time. The auth file is
     refused unless only its owner may read it.
   - Session cookie: `v1.<expiry>.<HMAC-SHA256>`, `HttpOnly`, `SameSite=
-    Strict`, `Secure` with an https origin, 30 days by default. No server
+    Lax`, `Secure` with an https origin, 30 days by default. No server
     state, so a logout clears only that browser's cookie; `inktty passwd
     -f` changes the HMAC key and so ends every session.
+  - Lax, not Strict: on the device (2026-12-26, first test through
+    Funnel), opening the page from the browser's Home, Favorites, asked
+    for the passphrase again. A browser withholds a Strict cookie when a
+    link on another site leads to the page; in headless Chrome a link
+    from a `data:` page reproduced it, and Lax fixed it. Lax sends the
+    cookie only with top-level GETs from other sites; the Origin checks
+    keep their POSTs and WebSockets out. Confirmed on the device: with
+    Lax, Home then a favorite keeps the session.
+  - When `/` shows the form, the log says why (`no cookie` or `cookie
+    invalid or expired`) and gives `Sec-Fetch-Site` (`none` for a
+    bookmark or a typed address, `cross-site` for another site's link).
+    `GET /login` with a session redirects to `/`.
   - Without a session: `/` shows the login form, everything else gets
     401, the WebSocket included. Login, logout and WebSocket need the
     `--origin` Origin (login CSRF and cross-site WebSocket hijacking).

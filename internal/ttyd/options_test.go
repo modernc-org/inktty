@@ -83,7 +83,7 @@ func TestSameOrigin(t *testing.T) {
 		tls          bool
 		want         bool
 	}{
-		{"http://192.168.2.165:7681", "192.168.2.165:7681", false, true},
+		{"http://192.0.2.10:7681", "192.0.2.10:7681", false, true},
 		{"http://Example.COM:7681", "example.com:7681", false, true},
 		{"http://example.com", "example.com", false, true},
 		{"http://example.com", "example.com:80", false, true},
@@ -94,9 +94,9 @@ func TestSameOrigin(t *testing.T) {
 
 		{"", "example.com", false, false},
 		{"null", "example.com", false, false},
-		{"http://evil.example:7681", "192.168.2.165:7681", false, false},
-		{"http://192.168.2.165:7682", "192.168.2.165:7681", false, false},
-		{"http://192.168.2.165", "192.168.2.165:7681", false, false},
+		{"http://evil.example:7681", "192.0.2.10:7681", false, false},
+		{"http://192.0.2.10:7682", "192.0.2.10:7681", false, false},
+		{"http://192.0.2.10", "192.0.2.10:7681", false, false},
 		{"https://example.com", "example.com", false, false}, // 443 vs 80
 		{"file://example.com", "example.com", false, false},
 		{"http://example.com", "", false, false},
