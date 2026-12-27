@@ -45,7 +45,12 @@ func TestAuthSecret(t *testing.T) {
 			t.Errorf("check(%q) = false", p)
 		}
 	}
-	for _, p := range []string{"", pass[:len(pass)-1], pass + "a", "x" + pass[1:]} {
+	// Another first character: "x" unless the passphrase starts with it.
+	first := "x"
+	if pass[0] == 'x' {
+		first = "y"
+	}
+	for _, p := range []string{"", pass[:len(pass)-1], pass + "a", first + pass[1:]} {
 		if s2.check(p) {
 			t.Errorf("check(%q) = true", p)
 		}
