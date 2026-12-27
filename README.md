@@ -59,13 +59,15 @@ serves with its `-I` option.
   shell, with wheel events in programs that use the mouse (vim with
   `mouse` set, mc), and with the arrow keys in other full-screen programs
   (less). Tapping still clicks.
-- **E-ink settings.** `serve.sh` serves the page with a black on white
-  theme and makes xterm.js darken text that has too little contrast. It
-  turns off the cursor blink and ttyd's size overlay, to save redraws,
-  and the "Leave site?" dialog on reloads. It uses xterm.js's DOM
-  renderer, which in Chrome at the device's size took about 5 MB per
-  terminal, where the canvas renderer took about 185 MB.
-  `?rendererType=canvas` in the page's URL switches back.
+- **E-ink settings.** `inktty serve` gives the terminal a black on
+  white theme and makes xterm.js darken text that has too little
+  contrast. It turns off the cursor blink and ttyd's size overlay, to
+  save redraws, and the "Leave site?" dialog on reloads. It uses
+  xterm.js's DOM renderer, which in Chrome at the device's size took
+  about 5 MB per terminal, where the canvas renderer took about 185 MB.
+  `?rendererType=canvas` in the page's URL switches back. Its `-t`
+  option changes any of these settings, and `--eink=false` leaves them
+  all out, as ttyd does.
 - **Login.** `inktty serve --auth` requires a passphrase, for remote
   access (see below).
 - **Diagnostics.** The device's browser has no developer tools, so the
@@ -95,11 +97,11 @@ cd inktty
 go build
 ```
 
-`serve.sh` and `theme.json`, which the examples below use, are in the
-repository. `go install modernc.org/inktty@latest` installs only the
-program: `inktty serve -W bash` then serves the terminal, on all
-interfaces and without a login (see Security), with ttyd's dark theme
-and defaults. `serve.sh` shows the options for e-ink.
+The examples below use `serve.sh`, from the repository. The program is
+all it needs, so `go install modernc.org/inktty@latest` works too:
+`inktty serve -W -O bash` does what `./serve.sh` does, and takes the
+same arguments before `bash`. That serves the terminal with the e-ink
+settings, on all interfaces and without a login (see Security).
 
 ### On a LAN you trust
 
@@ -157,14 +159,16 @@ passphrase and ends every session; restart the server after it.
 ### `inktty serve` and `serve.sh`
 
 `serve.sh` runs `inktty serve`, a Go port of ttyd 1.7.7's server
-(`internal/ttyd`), with the e-ink settings and `bash` as the command.
-It serves the page built into inktty, so after a change to inktty, `go
-build` is all it takes. Its arguments go to the server, before the
-command, for example `./serve.sh -p 7682`, or `./serve.sh -I page.html`
-to serve a page inktty wrote with other options. `inktty serve` takes a
-subset of ttyd's options, with the same names, and the login options;
-`./inktty serve -h` lists them. The differences from ttyd are listed in
-the package documentation of `internal/ttyd`.
+(`internal/ttyd`), with `bash` as the command, `-W` (a writable shell)
+and `-O` (WebSockets only from its own page). It serves the page built
+into inktty, so after a change to inktty, `go build` is all it takes.
+Its arguments go to the server, before the command, for example
+`./serve.sh -p 7682`, or `./serve.sh -I page.html` to serve a page
+inktty wrote with other options. `inktty serve` takes a subset of
+ttyd's options, with the same names, the login options and
+`--eink=false`; `./inktty serve -h` lists them, and the e-ink settings.
+The server's other differences from ttyd are listed in the package
+documentation of `internal/ttyd`.
 
 `INKTTY_SERVER=ttyd ./serve.sh` serves the page with ttyd instead, with
 the same settings but without the login. ttyd needs the page in a file:

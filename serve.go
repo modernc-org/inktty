@@ -5,6 +5,7 @@
 package main
 
 import (
+	_ "embed"
 	"errors"
 	"flag"
 	"fmt"
@@ -45,6 +46,22 @@ the same names. Linux only.
   -w, --cwd DIR            working directory for the command
   -m, --max-clients N      most clients at a time (default 0: no limit)
 
+Unlike ttyd, which sends only the client options given with -t, it also
+sends these for e-ink by default:
+
+  rendererType=dom           xterm's DOM renderer, which needs much
+                             less memory than its canvas renderer
+  cursorBlink=false          no redraws for a blinking cursor
+  disableResizeOverlay=true  nor for a size overlay on every resize
+  disableLeaveAlert=true     no "Leave site?" dialog on a reload
+  minimumContrastRatio=7     darken text that has too little contrast
+  theme={...}                black on white (inktty's theme.json)
+
+-t replaces any of them, and the page's URL query overrides them, such
+as ?rendererType=canvas.
+
+  --eink=false             send only the -t options, as ttyd does
+
 Login (not in ttyd), for a server reachable from the internet, such as
 behind Tailscale Funnel:
 
@@ -57,10 +74,57 @@ behind Tailscale Funnel:
   --session D              how long a login lasts (default 720h)
 `
 
+// theme is the light xterm theme of the e-ink client options. It sets
+// every color ttyd's dark default theme sets, because ttyd's page merges a
+// theme into the one it has.
+//
+//go:embed theme.json
+var theme string
+
+// einkOptions returns the client options "inktty serve" sends unless
+// --eink=false, as -t arguments, which may replace any of them.
+//
+//   - The DOM renderer took about 5 MB per terminal in Chrome at the
+//     Kindle Scribe 3's size, where the canvas renderer took about 185 MB,
+//     and it was faster there.
+//   - No cursor blink, and no size overlay on every resize, such as when
+//     the on-screen keyboard opens: each would be a needless e-ink redraw.
+//   - No "Leave site?" dialog, which ttyd's page opens on a reload once
+//     something was typed. On the device a reload hung the browser, and
+//     this dialog is the likely cause.
+//   - minimumContrastRatio makes xterm darken any text color, truecolor
+//     included, that has less contrast with its cell's background (7 is
+//     WCAG AAA).
+func einkOptions() []string {
+	return []string{
+		"rendererType=dom",
+		"cursorBlink=false",
+		"disableResizeOverlay=true",
+		"disableLeaveAlert=true",
+		"minimumContrastRatio=7",
+		"theme=" + theme,
+	}
+}
+
+// optionArgs collects -t arguments, checked as ttyd.ClientOptions.Set
+// checks them.
+type optionArgs []string
+
+func (a *optionArgs) String() string { return strings.Join(*a, " ") }
+
+func (a *optionArgs) Set(s string) error {
+	if err := new(ttyd.ClientOptions).Set(s); err != nil {
+		return err
+	}
+	*a = append(*a, s)
+	return nil
+}
+
 // serveConfig is what "inktty serve" was asked to do.
 type serveConfig struct {
 	addr string // host:port to listen on
 	opts ttyd.Options
+	eink bool // the e-ink client options are sent
 
 	// With --auth.
 	auth    *authSecret
@@ -80,7 +144,8 @@ func parseServeArgs(args []string, stderr io.Writer) (*serveConfig, error) {
 		index       string
 		writable    bool
 		checkOrigin bool
-		copts       ttyd.ClientOptions
+		optArgs     optionArgs
+		eink        bool
 		term        string
 		sig         string
 		cwd         string
@@ -106,7 +171,7 @@ func parseServeArgs(args []string, stderr io.Writer) (*serveConfig, error) {
 		fs.BoolVar(&checkOrigin, n, false, "")
 	}
 	for _, n := range []string{"t", "client-option"} {
-		fs.Var(&copts, n, "")
+		fs.Var(&optArgs, n, "")
 	}
 	for _, n := range []string{"T", "terminal-type"} {
 		fs.StringVar(&term, n, "xterm-256color", "")
@@ -120,6 +185,7 @@ func parseServeArgs(args []string, stderr io.Writer) (*serveConfig, error) {
 	for _, n := range []string{"m", "max-clients"} {
 		fs.IntVar(&maxClients, n, 0, "")
 	}
+	fs.BoolVar(&eink, "eink", true, "")
 	fs.StringVar(&authFile, "auth", "", "")
 	fs.StringVar(&origin, "origin", "", "")
 	fs.DurationVar(&session, "session", defaultSession, "")
@@ -129,6 +195,16 @@ func parseServeArgs(args []string, stderr io.Writer) (*serveConfig, error) {
 
 	if fs.NArg() == 0 {
 		return nil, errors.New("missing start command")
+	}
+	// -t replaces a default in place, so the defaults keep their order.
+	var copts ttyd.ClientOptions
+	if eink {
+		optArgs = append(einkOptions(), optArgs...)
+	}
+	for _, s := range optArgs {
+		if err := copts.Set(s); err != nil {
+			return nil, err
+		}
 	}
 	var page string
 	if index == "" {
@@ -190,6 +266,7 @@ func parseServeArgs(args []string, stderr io.Writer) (*serveConfig, error) {
 		origin:  origin,
 		session: session,
 		addr:    addr,
+		eink:    eink,
 		opts: ttyd.Options{
 			Command:       fs.Args(),
 			Index:         index,
@@ -271,6 +348,11 @@ func serve(cfg *serveConfig) error {
 	srv.LogConfig()
 	if cfg.opts.Index == "" {
 		logger.Printf(" Page: built in, ttyd 1.7.7's, rewritten by inktty (%d bytes)", len(cfg.opts.Page))
+	}
+	if cfg.eink {
+		logger.Printf(" Client options: e-ink defaults, then -t")
+	} else {
+		logger.Printf(" Client options: -t only (--eink=false)")
 	}
 	logger.Printf(" Listening on port: %d (%s)", ln.Addr().(*net.TCPAddr).Port, ln.Addr())
 

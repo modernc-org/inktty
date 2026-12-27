@@ -26,16 +26,23 @@
 //
 // "inktty serve" is inktty's own port of ttyd's server, which takes the
 // same options (see internal/ttyd; Linux only). Without -I it serves the
-// built-in page, rewritten with the default flags, so it needs no file:
+// built-in page, rewritten with the default flags, so it needs no file.
+// Unlike ttyd, it sends client options for e-ink by default, such as a
+// black on white theme and no cursor blink; -t replaces any of them, and
+// --eink=false drops them. serve.sh runs it so, where -W makes the shell
+// writable and -O refuses WebSockets from other sites' pages:
 //
-//	inktty serve -W bash
+//	inktty serve -W -O bash
 //
-// serve.sh runs it with settings for e-ink. To serve a page rewritten with
-// other flags, or with ttyd, write it to a file and use -I:
+// To serve a page rewritten with other flags, or with ttyd, write it to a
+// file and use -I:
 //
 //	inktty -diag=false -o inktty.html
-//	inktty serve -I inktty.html -W bash
-//	ttyd -I inktty.html -W bash
+//	inktty serve -I inktty.html -W -O bash
+//	ttyd -I inktty.html -W -O bash
+//
+// ttyd needs the e-ink client options as -t options, which
+// INKTTY_SERVER=ttyd ./serve.sh passes.
 //
 // Run "inktty serve -h" for its options. With --auth it requires a login
 // with a passphrase, which "inktty passwd <file>" makes, for remote access

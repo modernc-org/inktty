@@ -50,7 +50,8 @@ gofmt -l . && go vet ./...
   page, which inktty refuses.
 - The browser harness (`.private/harness`, not committed) serves
   `inktty.html` with `-I`; `SERVER=inktty PAGE=builtin` serves the
-  built-in page instead.
+  built-in page instead. With `SERVER=inktty`, `uitest.sh` passes no
+  `-t` options, so the e-ink defaults are what it tests.
 - No test in the repo runs the scripts in a browser. After changing them,
   test in headless Chrome:
   - `--js-flags=--jitless` makes `WebAssembly` undefined, as on the Kindle.
@@ -107,7 +108,12 @@ gofmt -l . && go vet ./...
 - `serve.go`: `inktty serve`. `parseServeArgs` maps ttyd's option names
   (short and long) to `ttyd.Options`, plus `--auth`, `--origin` and
   `--session`; without `-I` it sets `Options.Page` to `builtinPage()`
-  (main.go: `ttyd.Page` rewritten with the default flags). `listenAddr`
+  (main.go: `ttyd.Page` rewritten with the default flags). Unless
+  `--eink=false`, the client options start with `einkOptions()` (the
+  DOM renderer, no cursor blink, no resize overlay, no leave alert,
+  `minimumContrastRatio=7` and the embedded `theme.json`), and `-t`
+  replaces them in place or adds others after them. ttyd sends no
+  client options without `-t` (only `isWindows` on Windows). `listenAddr`
   resolves `-i`/`-p`, and `serve` runs an `http.Server` until SIGINT or
   SIGTERM.
 - `auth.go`: the login (`authHandler`, wrapping the `ttyd.Server`
@@ -132,11 +138,14 @@ gofmt -l . && go vet ./...
   files; ttyd patches zmodem.js's `src/zsession.js`). The page itself
   has no license comments. `.gitattributes` marks it `-diff` and
   `linguist-vendored`.
-- `serve.sh`: runs `inktty serve` with the built-in page and the e-ink
-  options, or ttyd with `INKTTY_SERVER=ttyd` and `-I inktty.html`. Its
-  arguments go to the server before the command, so `./serve.sh -i lo -p
-  7699` keeps it on loopback, and `-I FILE` serves another page.
-- `theme.json`: the light xterm theme `serve.sh` passes with `-t`.
+- `serve.sh`: runs `inktty serve -W -O ... bash`, with the built-in page
+  and the e-ink client options it sends by default, or with
+  `INKTTY_SERVER=ttyd` ttyd with `-I inktty.html` and the same client
+  options as `-t`. Its arguments go to the server before the command, so
+  `./serve.sh -i lo -p 7699` keeps it on loopback, and `-I FILE` serves
+  another page.
+- `theme.json`: the light xterm theme, embedded for `einkOptions`;
+  `serve.sh` passes it to ttyd with `-t`.
 - `screenshot.png`: the device's own screenshot of 2026-12-26 (mc in the
   repository, `inktty serve` through Tailscale Funnel), scaled to 1000 px
   wide, 16 grays. Black boxes cover the machine and tailnet names in the
@@ -152,6 +161,9 @@ gofmt -l . && go vet ./...
 
 Invariants:
 
+- `einkOptions` (serve.go) and the `-t` options of `serve.sh`'s ttyd
+  branch stay the same list. `TestEinkOptions` reads them from
+  `serve.sh`, one per line (`-t name=value \`).
 - `ttyd.Page` (`internal/ttyd/index.html`) stays ttyd 1.7.7's page byte
   for byte (`TestPageIsTtyds`); inktty's changes go in `head.html`,
   `toolbar.js` and `rewrite`. Another ttyd version means a new
@@ -242,8 +254,8 @@ Checked in ttyd 1.7.7's page and source (github.com/tsl0922/ttyd, tag 1.7.7):
   - ttyd's master (unreleased, August 2026) adds a viewport meta tag to the
     page; 1.7.7's page has none.
 - ttyd shows a "COLSxROWS" overlay on every resize unless
-  `disableResizeOverlay` is set. `serve.sh` sets it, because each overlay
-  is an e-ink redraw (for example when the on-screen keyboard opens).
+  `disableResizeOverlay` is set. `inktty serve` sends it by default
+  (`serve.sh` passes it to ttyd), because each overlay is an e-ink redraw (for example when the on-screen keyboard opens).
 
 ## The Kindle Scribe 3 browser
 
@@ -266,8 +278,8 @@ Measured with the reporter in December 2026:
   ran the browser out of memory, and it closed, ending every shell.
 - A reload after typing hung the browser until it was closed and
   reopened. ttyd's page opens a beforeunload "Leave site?" dialog then
-  (checked in headless Chrome), which is the likely cause; `serve.sh` sets
-  `disableLeaveAlert`. Not yet confirmed on the device.
+  (checked in headless Chrome), which is the likely cause; `inktty
+  serve` sends `disableLeaveAlert` by default. Not yet confirmed on the device.
 - The on-screen keyboard has no Ctrl, Esc, Tab or arrow keys. Stock
   Bluetooth supports only audio, so there is no physical keyboard. As of
   August 2026 there was no jailbreak for 3rd-gen Scribes, so the stock
@@ -439,7 +451,7 @@ Measured with the reporter in December 2026:
   device does: window and visual viewport sizes, the bar's offset, the
   terminal height (`term=full` or px) and the active terminal's size.
 
-## Light theme (`theme.json`, `serve.sh`)
+## Light theme (`theme.json`, `einkOptions`)
 
 - White background, black text, dark ANSI colors, visible selection.
 - `minimumContrastRatio=7` makes xterm darken any text color, truecolor
@@ -459,8 +471,8 @@ Measured with the reporter in December 2026:
 
 ## Renderer
 
-`serve.sh` uses `rendererType=dom`; the URL query `?rendererType=canvas`
-overrides it. Measured on 2026-12-08 in headless Chrome 156 (jitless, the
+`inktty serve` sends `rendererType=dom` by default (`serve.sh` passes it
+to ttyd); the URL query `?rendererType=canvas` overrides it. Measured on 2026-12-08 in headless Chrome 156 (jitless, the
 device's viewport and devicePixelRatio, `--disable-gpu`), with ttyd 1.7.7
 and serve.sh's options, each tab filled with 3000 lines:
 
@@ -535,6 +547,16 @@ login's 15 passed. `INKTTY_SERVER=ttyd ./serve.sh` still served
 `inktty.html`, and without that file it refused with a hint. ttyd 1.7.7
 itself sends its own page gzip-compressed (191356 bytes) to a client
 that accepts gzip, with no Vary, Cache-Control or validator (curl).
+
+The e-ink client options as `inktty serve`'s defaults, on 2026-12-27:
+the client-options message from `serve.sh -i lo -p 7699`, read with a Go
+WebSocket client, was the same 619 bytes as from the commit before,
+where `serve.sh` passed them with `-t`; ttyd's (`INKTTY_SERVER=ttyd`)
+had the same values, spaced by json-c (677 bytes). In headless Chrome
+with `SERVER=inktty PAGE=builtin` and no `-t`, the bar's 40 checks and
+the login's 15 passed, and the page and its tabs had the white
+background, `minimumContrastRatio` 7 and no canvases (the DOM
+renderer).
 
 On the device: the page, the light theme and the speed are confirmed. On
 2026-12-08 the bar and the tabs worked there too: the bar sat above the
@@ -625,7 +647,8 @@ terminal's size (`vv=993x805@389,bar=16px,term=1145px,size=112x75`).
 - The built-in page (since 2026-12-27) isn't tested on the device yet. It
   goes gzip-compressed (200925 bytes instead of 759810) and with an ETag
   instead of Last-Modified; everything else is the page `inktty.html`
-  had.
+  had. The client options now come from `inktty serve`'s defaults, the
+  same bytes as before.
 - Not ported: permessage-deflate (ttyd offers it; gorilla/websocket marks
   its support experimental), and gzip for a page from `-I` (ttyd doesn't
   compress that either).
