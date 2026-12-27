@@ -9,9 +9,10 @@
 // page and, for every WebSocket client, runs a command in a pseudoterminal,
 // speaking ttyd's protocol, so ttyd's own page works with it.
 //
-// Endpoints: "/" serves the page (Options.Index), "/token" the client's auth
-// token (always empty: there is no -c), and "/ws" the WebSocket, with the
-// subprotocol "tty". Messages are binary and start with a command byte:
+// Endpoints: "/" serves the page (a file, Options.Index; Options.Page; or
+// ttyd's own page, Page), "/token" the client's auth token (always empty:
+// there is no -c), and "/ws" the WebSocket, with the subprotocol "tty".
+// Messages are binary and start with a command byte:
 //
 //   - client to server: '0' input, '1' resize (JSON with columns and rows),
 //     '2' pause, '3' resume, and '{', the first message: JSON with
@@ -31,16 +32,21 @@
 //     connection closes, for up to drainTimeout.
 //   - The command must exist and the working directory must be a directory
 //     when the server starts.
-//   - The page is sent with Cache-Control: no-cache and Last-Modified, so a
-//     reload can get 304 Not Modified and load from the browser's cache;
-//     ttyd sends no-store, and so the whole page every time. It may only be
-//     framed by its own origin (frame-ancestors 'self' and X-Frame-Options).
+//   - The page is sent with Cache-Control: no-cache and a validator,
+//     Last-Modified for a file and an ETag for a page in memory, so a
+//     reload can get 304 Not Modified and load from the browser's cache.
+//     ttyd sends a file with no-store, and its own page with neither, so
+//     the whole page every time. The page may only be framed by its own
+//     origin (frame-ancestors 'self' and X-Frame-Options).
+//   - A page in memory goes gzip-compressed to a client that accepts gzip,
+//     as ttyd's own page does, with Vary: Accept-Encoding, which ttyd
+//     doesn't send. A file goes uncompressed, as in ttyd.
 //   - The log shows request paths escaped, as sent; ttyd's shows them
 //     decoded, with a '+' as a space.
 //   - Messages are limited: 4 KiB until the command starts, then 1 MiB.
 //   - Only these ttyd options exist: -p, -i (an interface name or an IPv4
-//     address; no Unix sockets), -I (required), -W, -O, -t, -T, -s, -w and
-//     -m. There is no auth (-c, -H), TLS, base path, -a, -o or -q.
+//     address; no Unix sockets), -I, -W, -O, -t, -T, -s, -w and -m. There
+//     is no auth (-c, -H), TLS, base path, -a, -o or -q.
 //
 // Only Linux is supported for now.
 package ttyd
@@ -91,9 +97,12 @@ const (
 type Options struct {
 	// Command and its arguments, run for every client. Required.
 	Command []string
-	// Index is the page served at "/" (-I). Required: unlike ttyd, the
-	// server has no page of its own. The file is read on every request.
+	// Index is a file served as the page at "/" (-I). It is read on every
+	// request.
 	Index string
+	// Page is the page served at "/" when Index is empty. If both are
+	// empty, it is ttyd's own page (Page), as in ttyd without -I.
+	Page string
 	// Writable lets clients write to the command (-W).
 	Writable bool
 	// CheckOrigin refuses WebSocket requests whose Origin isn't the
@@ -130,6 +139,8 @@ type Server struct {
 	pingInterval  time.Duration
 	hangupTimeout time.Duration
 
+	page *memPage // the page, unless opts.Index is set
+
 	mu       sync.Mutex
 	clients  int // connections counted against MaxClients
 	sessions map[*session]struct{}
@@ -149,13 +160,20 @@ func New(o Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ttyd: %w", err)
 	}
-	if o.Index == "" {
-		return nil, errors.New("ttyd: missing index page")
-	}
-	if fi, err := os.Stat(o.Index); err != nil {
-		return nil, fmt.Errorf("ttyd: index page: %w", err)
-	} else if fi.IsDir() {
-		return nil, fmt.Errorf("ttyd: index page %s is a directory", o.Index)
+	var page *memPage
+	if o.Index != "" {
+		if fi, err := os.Stat(o.Index); err != nil {
+			return nil, fmt.Errorf("ttyd: index page: %w", err)
+		} else if fi.IsDir() {
+			return nil, fmt.Errorf("ttyd: index page %s is a directory", o.Index)
+		}
+	} else {
+		if o.Page == "" {
+			o.Page = Page
+		}
+		if page, err = newMemPage(o.Page); err != nil {
+			return nil, fmt.Errorf("ttyd: page: %w", err)
+		}
 	}
 	if o.Cwd != "" {
 		if fi, err := os.Stat(o.Cwd); err != nil {
@@ -187,6 +205,7 @@ func New(o Options) (*Server, error) {
 		prefs:    append([]byte{setPreferences}, o.ClientOptions.JSON()...),
 		env:      environ(o.TerminalType),
 		log:      o.Log,
+		page:     page,
 		sessions: map[*session]struct{}{},
 
 		pingInterval:  defaultPingInterval,
@@ -227,7 +246,9 @@ func (s *Server) LogConfig() {
 	if o.MaxClients > 0 {
 		s.log.Printf("  max clients: %d", o.MaxClients)
 	}
-	s.log.Printf("  custom index.html: %s", o.Index)
+	if o.Index != "" {
+		s.log.Printf("  custom index.html: %s", o.Index)
+	}
 	if o.Cwd != "" {
 		s.log.Printf("  working directory: %s", o.Cwd)
 	}
@@ -273,8 +294,24 @@ func allowGetHead(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
+// setPageHeaders sets the headers of every page response.
+func setPageHeaders(h http.Header) {
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	// Revalidate every time: a regenerated page must not wait for a
+	// heuristic cache expiry.
+	h.Set("Cache-Control", "no-cache")
+	// Only the page itself may frame it (tabs are frames of the page).
+	h.Set("Content-Security-Policy", "frame-ancestors 'self'")
+	h.Set("X-Frame-Options", "SAMEORIGIN")
+	h.Set("X-Content-Type-Options", "nosniff")
+}
+
 func (s *Server) servePage(w http.ResponseWriter, r *http.Request) {
 	if !allowGetHead(w, r) {
+		return
+	}
+	if s.page != nil {
+		s.page.serve(w, r)
 		return
 	}
 	f, err := os.Open(s.opts.Index)
@@ -291,15 +328,7 @@ func (s *Server) servePage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	h := w.Header()
-	h.Set("Content-Type", "text/html; charset=utf-8")
-	// Revalidate every time: a regenerated page must not wait for a
-	// heuristic cache expiry.
-	h.Set("Cache-Control", "no-cache")
-	// Only the page itself may frame it (tabs are frames of the page).
-	h.Set("Content-Security-Policy", "frame-ancestors 'self'")
-	h.Set("X-Frame-Options", "SAMEORIGIN")
-	h.Set("X-Content-Type-Options", "nosniff")
+	setPageHeaders(w.Header())
 	http.ServeContent(w, r, "", fi.ModTime(), f)
 }
 

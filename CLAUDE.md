@@ -7,9 +7,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 inktty (module `modernc.org/inktty`) makes ttyd's web terminal usable in the
 built-in browser of the Kindle Scribe 3rd generation, and in similar
 e-reader browsers without a physical keyboard. It rewrites the page that
-ttyd 1.7.7 serves, and the result is served with `ttyd -I`, or with
-`inktty serve`, a Go port of ttyd 1.7.7's server side (`internal/ttyd`,
-Linux only). README.md covers usage.
+ttyd 1.7.7 serves, which is built in (`internal/ttyd/index.html`, since
+2026-12-27). `inktty serve`, a Go port of ttyd 1.7.7's server side
+(`internal/ttyd`, Linux only), serves the result without `-I`; `inktty`
+writes it to a file for `ttyd -I`. README.md covers usage.
 
 - Keep "Kindle" out of names: it's Amazon's trademark. Saying the project
   targets the Kindle Scribe is fine.
@@ -35,15 +36,21 @@ gofmt -l . && go vet ./...
 - `internal/ttyd`'s session tests need Linux. They run the test binary
   itself in a pty as the command (`helper` in `session_linux_test.go`),
   and take about 3 s.
-- `head.html` and `toolbar.js` are embedded with `go:embed`, so rebuild
-  after changing them.
-- `inktty` and `inktty.html` are build output. `.private/` holds local notes
-  and is never committed (`.gitignore`).
-- To get ttyd's page without exposing a shell, run ttyd on loopback,
-  read-only, with a harmless command, on a free port:
+- `head.html`, `toolbar.js` and ttyd's page are embedded with
+  `go:embed`, so rebuild after changing them; `serve.sh` then serves the
+  new page.
+- `inktty` and `inktty.html` are build output. `./inktty` writes
+  `inktty.html` from the built-in page, byte for byte what `inktty serve`
+  serves without `-I`. `.private/` holds local notes and is never
+  committed (`.gitignore`).
+- To get the page of a running ttyd without exposing a shell, run ttyd on
+  loopback, read-only, with a harmless command, on a free port:
   `ttyd -i lo -p 7699 true`, then `./inktty -url http://127.0.0.1:7699/`.
   If the port belongs to a running `serve.sh`, you get an already rewritten
   page, which inktty refuses.
+- The browser harness (`.private/harness`, not committed) serves
+  `inktty.html` with `-I`; `SERVER=inktty PAGE=builtin` serves the
+  built-in page instead.
 - No test in the repo runs the scripts in a browser. After changing them,
   test in headless Chrome:
   - `--js-flags=--jitless` makes `WebAssembly` undefined, as on the Kindle.
@@ -99,8 +106,10 @@ gofmt -l . && go vet ./...
   holds the key and tab bar, drag scrolling, and the deferred first focus.
 - `serve.go`: `inktty serve`. `parseServeArgs` maps ttyd's option names
   (short and long) to `ttyd.Options`, plus `--auth`, `--origin` and
-  `--session`; `listenAddr` resolves `-i`/`-p`, and `serve` runs an
-  `http.Server` until SIGINT or SIGTERM.
+  `--session`; without `-I` it sets `Options.Page` to `builtinPage()`
+  (main.go: `ttyd.Page` rewritten with the default flags). `listenAddr`
+  resolves `-i`/`-p`, and `serve` runs an `http.Server` until SIGINT or
+  SIGTERM.
 - `auth.go`: the login (`authHandler`, wrapping the `ttyd.Server`
   handler) and `inktty passwd` (`passwdMain`). The auth file holds a
   PBKDF2-SHA256 hash of a generated passphrase and an HMAC key for
@@ -109,11 +118,24 @@ gofmt -l . && go vet ./...
   the protocol and every difference from ttyd 1.7.7. `server.go` has
   `Options`, `New`, the HTTP endpoints and the origin check;
   `session.go` one WebSocket client and its process; `pty_linux.go` the
-  pty and the spawn; `options.go` `-t` and `-s` parsing. `LICENSE-TTYD` is
-  ttyd's MIT license; files derived from ttyd say so in their header.
-- `serve.sh`: runs `inktty serve` (ttyd with `INKTTY_SERVER=ttyd`) with
-  `inktty.html` and the e-ink options. Its arguments go to the server
-  before the command, so `./serve.sh -i lo -p 7699` keeps it on loopback.
+  pty and the spawn; `options.go` `-t` and `-s` parsing; `page.go` the
+  embedded page (`Page`) and `memPage`, which serves a page from memory,
+  gzip-compressed to clients that accept it, with an ETag. `LICENSE-TTYD`
+  is ttyd's MIT license; files derived from ttyd say so in their header.
+- `internal/ttyd/index.html`: ttyd 1.7.7's page, unchanged: `index_html`
+  in ttyd's `src/html.h` at tag 1.7.7, gunzipped (729693 bytes). On
+  2026-12-27 it was the same bytes that the ttyd 1.7.7 binary here serves
+  and that `inktty.html` had been made from. `THIRD-PARTY.txt` next to it
+  lists the 15 npm packages it bundles (versions from ttyd's
+  `html/yarn.lock`) with their license files, taken from the npm
+  tarballs: MIT, except zmodem.js and crc-32 (Apache-2.0, no NOTICE
+  files; ttyd patches zmodem.js's `src/zsession.js`). The page itself
+  has no license comments. `.gitattributes` marks it `-diff` and
+  `linguist-vendored`.
+- `serve.sh`: runs `inktty serve` with the built-in page and the e-ink
+  options, or ttyd with `INKTTY_SERVER=ttyd` and `-I inktty.html`. Its
+  arguments go to the server before the command, so `./serve.sh -i lo -p
+  7699` keeps it on loopback, and `-I FILE` serves another page.
 - `theme.json`: the light xterm theme `serve.sh` passes with `-t`.
 - `screenshot.png`: the device's own screenshot of 2026-12-26 (mc in the
   repository, `inktty serve` through Tailscale Funnel), scaled to 1000 px
@@ -130,6 +152,12 @@ gofmt -l . && go vet ./...
 
 Invariants:
 
+- `ttyd.Page` (`internal/ttyd/index.html`) stays ttyd 1.7.7's page byte
+  for byte (`TestPageIsTtyds`); inktty's changes go in `head.html`,
+  `toolbar.js` and `rewrite`. Another ttyd version means a new
+  `index.html` from its `src/html.h`, a new `THIRD-PARTY.txt` (the
+  packages, versions and licenses in its `html/yarn.lock`) and the new
+  hash in the test.
 - `rewrite` matches the literal strings `<head>` and
   `<script type="text/javascript">`. It refuses a page with any number of
   them other than one, the script before `<head>`, an unclosed script, an
@@ -311,7 +339,8 @@ Measured with the reporter in December 2026:
   browser reports are left to the top-level page.
 - `head.html` exports `report` as `window.__inkttyReport` for
   `toolbar.js`.
-- To see the code at an `error/...@LINE:COL` report:
+- To see the code at an `error/...@LINE:COL` report, from the built-in
+  page, write it with `./inktty` (the same bytes), then:
   `sed -n "${LINE}p" inktty.html | cut -c$((COL-80))-$((COL+80))`.
 
 ## Key and tab bar (`toolbar.js`)
@@ -497,6 +526,16 @@ login failed with `Origin "null"`, as expected. The bar's 40 checks
 still pass with `inktty serve` without `--auth`. Not tested: `Secure`
 cookies (needs an https origin), Tailscale Funnel itself, the device.
 
+The built-in page, on 2026-12-27: `serve.sh -i lo -p 7699` without
+`inktty.html` served, with curl, the same bytes as `./inktty -in` of
+ttyd's page; gzip-compressed (200925 bytes) to `Accept-Encoding: gzip`,
+which decompressed to the same bytes, and 304 for its ETag. In headless
+Chrome with `SERVER=inktty PAGE=builtin`, the bar's 40 checks and the
+login's 15 passed. `INKTTY_SERVER=ttyd ./serve.sh` still served
+`inktty.html`, and without that file it refused with a hint. ttyd 1.7.7
+itself sends its own page gzip-compressed (191356 bytes) to a client
+that accepts gzip, with no Vary, Cache-Control or validator (curl).
+
 On the device: the page, the light theme and the speed are confirmed. On
 2026-12-08 the bar and the tabs worked there too: the bar sat above the
 on-screen keyboard, the buttons kept the keyboard open, and the keys and
@@ -583,11 +622,13 @@ terminal's size (`vv=993x805@389,bar=16px,term=1145px,size=112x75`).
 - Still to test on the device with `inktty serve`: tabs, a reload with
   tabs open, `exit` in a shell, idling. (The keyboard after a reload is
   settled; see the Kindle section.)
-- `inktty serve` needs ttyd once to get the page (`inktty -url`), because
-  the page isn't embedded. Embedding it means committing ttyd's built page
-  (xterm.js, preact, and more; MIT) or building it from ttyd's `html/`.
+- The built-in page (since 2026-12-27) isn't tested on the device yet. It
+  goes gzip-compressed (200925 bytes instead of 759810) and with an ETag
+  instead of Last-Modified; everything else is the page `inktty.html`
+  had.
 - Not ported: permessage-deflate (ttyd offers it; gorilla/websocket marks
-  its support experimental) and gzip for the page.
+  its support experimental), and gzip for a page from `-I` (ttyd doesn't
+  compress that either).
 - More than 8 tabs with the DOM renderer weren't tried on the device.
   Each tab loads the whole page (about 0.7 MB of script) and its own
   xterm, and scrollback adds up to about 1.5 KB per line of 124 columns.

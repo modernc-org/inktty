@@ -31,10 +31,10 @@ Tailscale Funnel, with the key and tab bar above the on-screen keyboard.*
 
 ## What it does
 
-ttyd serves its terminal as one HTML page. inktty takes that page from a
-running ttyd, changes it, and writes a file to serve instead:
-`inktty serve`, a Go port of ttyd's server, serves it, and ttyd can too,
-with its `-I` option.
+ttyd serves its terminal as one HTML page. inktty has ttyd 1.7.7's page
+built in and changes it, and `inktty serve`, a Go port of ttyd's server,
+serves the changed page. inktty can also write it to a file, which ttyd
+serves with its `-I` option.
 
 - **No blank page.** The Kindle Scribe 3 browser has no WebAssembly.
   xterm.js's image addon, part of ttyd's page, reads the global
@@ -78,8 +78,10 @@ with its `-I` option.
   rest of inktty builds anywhere Go does, and ttyd can serve the page it
   writes, but only Linux is tested.
 - Go 1.24 or newer, to build inktty.
-- ttyd 1.7.7, once, to get its page. Other versions are not tested;
-  inktty refuses a page whose structure it doesn't recognize.
+- ttyd itself only to serve the page with ttyd instead of `inktty serve`,
+  or to rewrite the page of a running ttyd (`-url`). Versions other than
+  1.7.7 are not tested; inktty refuses a page whose structure it doesn't
+  recognize.
 - For remote access, Tailscale, with Funnel.
 - esbuild, only for `-lower` (see Options).
 
@@ -93,17 +95,11 @@ cd inktty
 go build
 ```
 
-Get ttyd's page from a ttyd that runs on loopback, read-only, with a
-command that does nothing, so no shell is exposed (`lo` is Linux's
-loopback interface):
-
-```sh
-ttyd -i lo -p 7699 true &
-./inktty -url http://127.0.0.1:7699/
-kill %1
-```
-
-This writes `inktty.html`.
+`serve.sh` and `theme.json`, which the examples below use, are in the
+repository. `go install modernc.org/inktty@latest` installs only the
+program: `inktty serve -W bash` then serves the terminal, on all
+interfaces and without a login (see Security), with ttyd's dark theme
+and defaults. `serve.sh` shows the options for e-ink.
 
 ### On a LAN you trust
 
@@ -162,22 +158,26 @@ passphrase and ends every session; restart the server after it.
 
 `serve.sh` runs `inktty serve`, a Go port of ttyd 1.7.7's server
 (`internal/ttyd`), with the e-ink settings and `bash` as the command.
-Its arguments go to the server, before the command, for example
-`./serve.sh -p 7682`. `inktty serve` takes a subset of ttyd's options,
-with the same names, and the login options; `./inktty serve -h` lists
-them. The differences from ttyd are listed in the package documentation
-of `internal/ttyd`.
+It serves the page built into inktty, so after a change to inktty, `go
+build` is all it takes. Its arguments go to the server, before the
+command, for example `./serve.sh -p 7682`, or `./serve.sh -I page.html`
+to serve a page inktty wrote with other options. `inktty serve` takes a
+subset of ttyd's options, with the same names, and the login options;
+`./inktty serve -h` lists them. The differences from ttyd are listed in
+the package documentation of `internal/ttyd`.
 
 `INKTTY_SERVER=ttyd ./serve.sh` serves the page with ttyd instead, with
-the same settings but without the login.
+the same settings but without the login. ttyd needs the page in a file:
+`./inktty` writes it to `inktty.html`.
 
 ## Options
 
-The options of `inktty`, which writes the page:
+The options of `inktty`, which writes the page to a file. It starts from
+ttyd 1.7.7's page, built in, unless `-url` or `-in` is given:
 
 ```
--url URL        a running ttyd's page (default http://127.0.0.1:7681/)
--in FILE        read the page from FILE instead of -url
+-url URL        rewrite the page of a running ttyd, such as http://127.0.0.1:7681/
+-in FILE        rewrite the page in FILE
 -o FILE         output file (default inktty.html)
 -toolbar=false  leave out the key and tab bar
 -diag=false     leave out the diagnostics reporter
@@ -239,3 +239,8 @@ affiliates. inktty is not affiliated with or endorsed by Amazon.
 BSD-style; see [LICENSE](LICENSE). `internal/ttyd` is derived from ttyd,
 which is MIT licensed; see
 [internal/ttyd/LICENSE-TTYD](internal/ttyd/LICENSE-TTYD).
+
+`internal/ttyd/index.html` is ttyd 1.7.7's page, unchanged. It bundles
+xterm.js, preact and other packages, under the MIT and Apache 2.0
+licenses; [internal/ttyd/THIRD-PARTY.txt](internal/ttyd/THIRD-PARTY.txt)
+lists them, with their license texts.

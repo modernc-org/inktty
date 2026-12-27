@@ -7,10 +7,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"modernc.org/inktty/internal/ttyd"
 )
 
 func upper(js string) (string, error) { return strings.ToUpper(js), nil }
@@ -162,5 +166,31 @@ process.exit(bad ? 1 : 0);
 	cmd.Stdin = strings.NewReader(string(b))
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("not ES5: %v\n%s", err, out)
+	}
+}
+
+// The built-in page is ttyd's page with both scripts inserted, and inktty
+// without -url and -in writes the same.
+func TestBuiltinPage(t *testing.T) {
+	got, err := builtinPage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := headScript(true, true)
+	i := strings.Index(ttyd.Page, headTag) + len(headTag)
+	if want := ttyd.Page[:i] + head + ttyd.Page[i:]; got != want {
+		t.Fatalf("builtinPage: %d bytes, want %d", len(got), len(want))
+	}
+
+	out := filepath.Join(t.TempDir(), "inktty.html")
+	if err := run("", "", out, "chrome66", "esbuild", false, true, true); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(out); err != nil || string(b) != got {
+		t.Fatalf("run: %d bytes, %v; want %d bytes", len(b), err, len(got))
+	}
+
+	if _, err := readPage("http://127.0.0.1:1/", "x.html"); err == nil || !strings.Contains(err.Error(), "not both") {
+		t.Fatalf("readPage with -url and -in: %v", err)
 	}
 }

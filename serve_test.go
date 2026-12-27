@@ -47,8 +47,22 @@ func TestParseServeArgs(t *testing.T) {
 	}
 	home, _ := os.UserHomeDir()
 	if o := cfg.opts; cfg.addr != "0.0.0.0:7681" || o.Index != filepath.Join(home, "x.html") || o.Writable ||
-		o.CheckOrigin || o.Signal != syscall.SIGHUP || o.MaxClients != 0 || o.TerminalType != "xterm-256color" {
+		o.CheckOrigin || o.Signal != syscall.SIGHUP || o.MaxClients != 0 || o.TerminalType != "xterm-256color" ||
+		o.Page != "" {
 		t.Errorf("defaults: %+v %+v", cfg.addr, o)
+	}
+
+	// Without -I: the built-in page, rewritten.
+	cfg, err = parseServeArgs([]string{"bash"}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := builtinPage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := cfg.opts; o.Index != "" || o.Page != want {
+		t.Errorf("without -I: Index %q, Page of %d bytes, want %d", o.Index, len(o.Page), len(want))
 	}
 
 	for _, tt := range []struct {
@@ -56,7 +70,6 @@ func TestParseServeArgs(t *testing.T) {
 		want string
 	}{
 		{[]string{"-I", "x"}, "missing start command"},
-		{[]string{"bash"}, "missing -I"},
 		{[]string{"-I", "x", "-s", "BOGUS", "bash"}, "invalid signal"},
 		{[]string{"-I", "x", "-p", "70000", "bash"}, "invalid port"},
 		{[]string{"-I", "x", "-m", "-1", "bash"}, "invalid max clients"},

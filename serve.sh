@@ -3,10 +3,11 @@
 # Use of this source code is governed by a BSD-style
 # license that can be found in the LICENSE file.
 
-# serve.sh serves inktty.html (made by inktty) with "inktty serve", inktty's
-# port of ttyd 1.7.7's server, with a light theme for e-ink. Build inktty
-# first (go build). INKTTY_SERVER=ttyd ./serve.sh runs ttyd instead, with
-# the same options.
+# serve.sh runs "inktty serve", inktty's port of ttyd 1.7.7's server, with
+# its built-in page and a light theme for e-ink. Build inktty first (go
+# build). -I FILE serves another page, such as one inktty wrote with other
+# flags. INKTTY_SERVER=ttyd ./serve.sh runs ttyd instead, with the same
+# options and inktty.html, which ./inktty writes.
 #
 # Without --auth, INSECURE, LAN-only: the server listens on all
 # interfaces with no authentication and no TLS, and -W makes the shell
@@ -35,9 +36,10 @@
 set -eu
 dir=$(dirname "$0")
 theme=$(cat "$dir/theme.json")
+server=${INKTTY_SERVER:-inktty}
 # ttyd 1.7.7 would take --auth for its --auth-header, warn about the
 # rest, and run anyway.
-if [ "${INKTTY_SERVER:-inktty}" = ttyd ]; then
+if [ "$server" = ttyd ]; then
 	for a; do
 		case $a in
 		-auth | -auth=* | --auth | --auth=* | -origin | -origin=* | --origin | --origin=* | \
@@ -48,7 +50,7 @@ if [ "${INKTTY_SERVER:-inktty}" = ttyd ]; then
 		esac
 	done
 fi
-set -- -I "$dir/inktty.html" -W -O \
+set -- -W -O \
 	-t rendererType=dom \
 	-t cursorBlink=false \
 	-t disableResizeOverlay=true \
@@ -56,7 +58,7 @@ set -- -I "$dir/inktty.html" -W -O \
 	-t minimumContrastRatio=7 \
 	-t "theme=$theme" \
 	"$@" bash
-case ${INKTTY_SERVER:-inktty} in
+case $server in
 inktty)
 	if [ ! -x "$dir/inktty" ]; then
 		echo "serve.sh: $dir/inktty not found; build it with go build" >&2
@@ -65,7 +67,11 @@ inktty)
 	exec "$dir/inktty" serve "$@"
 	;;
 ttyd)
-	exec ttyd "$@"
+	if [ ! -f "$dir/inktty.html" ]; then
+		echo "serve.sh: $dir/inktty.html not found; write it with $dir/inktty" >&2
+		exit 1
+	fi
+	exec ttyd -I "$dir/inktty.html" "$@"
 	;;
 *)
 	echo "serve.sh: INKTTY_SERVER must be inktty or ttyd" >&2

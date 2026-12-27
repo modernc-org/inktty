@@ -708,7 +708,6 @@ func TestNewErrors(t *testing.T) {
 	}{
 		{"no command", Options{Index: index}, "missing start command"},
 		{"bad command", Options{Command: []string{"/nonexistent/inktty"}, Index: index}, "no such file"},
-		{"no index", Options{Command: []string{"true"}}, "missing index page"},
 		{"index missing", Options{Command: []string{"true"}, Index: index + ".x"}, "no such file"},
 		{"index is a dir", Options{Command: []string{"true"}, Index: dir}, "is a directory"},
 		{"cwd missing", Options{Command: []string{"true"}, Index: index, Cwd: dir + "/x"}, "no such file"},
@@ -717,6 +716,35 @@ func TestNewErrors(t *testing.T) {
 	} {
 		if _, err := New(tt.o); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: err = %v, want containing %q", tt.name, err, tt.want)
+		}
+	}
+}
+
+// Without Index, the server serves Options.Page, or else ttyd's own page,
+// and doesn't log a custom index.html.
+func TestPageInMemory(t *testing.T) {
+	for _, tt := range []struct {
+		page, want string
+	}{
+		{"", Page},
+		{page, page},
+	} {
+		var logs bytes.Buffer
+		s, err := New(Options{Command: []string{"true"}, Page: tt.page, Log: log.New(&logs, "", 0)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.LogConfig()
+		if strings.Contains(logs.String(), "index.html") {
+			t.Errorf("log:\n%s", logs.String())
+		}
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+		if rec.Code != 200 || rec.Body.String() != tt.want {
+			t.Errorf("Page %.20q: GET /: %d, %d bytes, want %d", tt.page, rec.Code, rec.Body.Len(), len(tt.want))
+		}
+		if got := rec.Header().Get("Content-Security-Policy"); got != "frame-ancestors 'self'" {
+			t.Errorf("Content-Security-Policy %q", got)
 		}
 	}
 }

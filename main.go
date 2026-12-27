@@ -11,7 +11,8 @@
 // global WebAssembly while the bundle loads, so the script dies and the page
 // stays blank. inktty:
 //
-//   - gets the page from a running ttyd (or from a file),
+//   - takes ttyd 1.7.7's page, which is built in (internal/ttyd), or gets
+//     a page from a running ttyd or from a file,
 //   - with -lower, lowers the script's syntax with esbuild (-target, default
 //     chrome66), for browsers older than the ES2020 the bundle needs; the
 //     Kindle Scribe 3 does not need it,
@@ -23,15 +24,18 @@
 //     adds a bar with keys the on-screen keyboard lacks (Esc, Shift+Tab,
 //     Tab, arrows, Ctrl-C, Enter) and terminal tabs.
 //
-// Then serve the result with ttyd's -I option, for example with serve.sh:
+// "inktty serve" is inktty's own port of ttyd's server, which takes the
+// same options (see internal/ttyd; Linux only). Without -I it serves the
+// built-in page, rewritten with the default flags, so it needs no file:
 //
-//	inktty -url http://127.0.0.1:7681/ -o inktty.html
-//	./serve.sh
+//	inktty serve -W bash
 //
-// or with inktty's own port of ttyd's server, which takes the same options
-// (see internal/ttyd; Linux only):
+// serve.sh runs it with settings for e-ink. To serve a page rewritten with
+// other flags, or with ttyd, write it to a file and use -I:
 //
+//	inktty -diag=false -o inktty.html
 //	inktty serve -I inktty.html -W bash
+//	ttyd -I inktty.html -W bash
 //
 // Run "inktty serve -h" for its options. With --auth it requires a login
 // with a passphrase, which "inktty passwd <file>" makes, for remote access
@@ -55,6 +59,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"modernc.org/inktty/internal/ttyd"
 )
 
 var (
@@ -85,8 +91,8 @@ func main() {
 	}
 
 	var (
-		url     = flag.String("url", "http://127.0.0.1:7681/", "URL of a running ttyd's page")
-		in      = flag.String("in", "", "read the page from this file instead of -url")
+		url     = flag.String("url", "", "get the page from a running ttyd at this URL, such as http://127.0.0.1:7681/, instead of the built-in one")
+		in      = flag.String("in", "", "read the page from this file instead of the built-in one")
 		out     = flag.String("o", "inktty.html", "output file, for ttyd -I")
 		target  = flag.String("target", "chrome66", "esbuild target to lower the script to")
 		lower   = flag.Bool("lower", false, "lower the script's syntax with esbuild to -target (for browsers older than ES2020)")
@@ -123,7 +129,7 @@ func run(url, in, out, target, esbuild string, lower, diag, toolbar bool) error 
 	}
 	fmt.Fprintf(os.Stderr, "inktty: wrote %s (%d bytes, lower=%v diag=%v toolbar=%v)\n",
 		out, len(result), lower, diag, toolbar)
-	fmt.Fprintf(os.Stderr, "next: serve it with serve.sh, or ttyd -I %s -W bash\n", out)
+	fmt.Fprintf(os.Stderr, "next: serve it with inktty serve -I %s -W bash, or ttyd -I %s -W bash\n", out, out)
 	return nil
 }
 
@@ -140,8 +146,22 @@ func headScript(diag, toolbar bool) string {
 	return s
 }
 
+// builtinPage returns ttyd's page, built in, rewritten with the default
+// flags: what "inktty serve" serves without -I.
+func builtinPage() (string, error) {
+	return rewrite(ttyd.Page, headScript(true, true), func(js string) (string, error) { return js, nil })
+}
+
+// readPage returns the page from the file in, from a ttyd at url, or, if
+// both are empty, ttyd's page built into inktty.
 func readPage(url, in string) (string, error) {
 	var r io.Reader
+	switch {
+	case in != "" && url != "":
+		return "", errors.New("use -in or -url, not both")
+	case in == "" && url == "":
+		return ttyd.Page, nil
+	}
 	if in != "" {
 		f, err := os.Open(in)
 		if err != nil {

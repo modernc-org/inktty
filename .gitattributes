@@ -1,0 +1,3 @@
+# ttyd 1.7.7's page, unchanged (see internal/ttyd/THIRD-PARTY.txt): no
+# diffs of its minified script, and no part in the language statistics.
+internal/ttyd/index.html -diff linguist-vendored

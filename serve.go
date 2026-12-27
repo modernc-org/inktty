@@ -25,14 +25,16 @@ import (
 
 const serveUsage = `usage: inktty serve [options] <command> [<arguments...>]
 
-Serves the page inktty wrote (-I) and runs the command for every client,
-in a pseudoterminal, speaking ttyd 1.7.7's protocol. The options are a
-subset of ttyd's, with the same names. Linux only.
+Serves ttyd 1.7.7's page, rewritten by inktty and built in, or the page
+-I names, and runs the command for every client, in a pseudoterminal,
+speaking ttyd 1.7.7's protocol. The options are a subset of ttyd's, with
+the same names. Linux only.
 
   -p, --port N             port to listen on (default 7681, 0 picks one)
   -i, --interface IF       network interface, such as lo, or IPv4 address
                            to listen on (default: all interfaces)
-  -I, --index FILE         the page to serve, such as inktty.html (required)
+  -I, --index FILE         serve this page, such as one inktty wrote with
+                           other flags, instead of the built-in one
   -W, --writable           let clients write to the command
   -O, --check-origin       refuse WebSocket requests from other origins
   -t, --client-option K=V  send a client option, such as cursorBlink=false
@@ -128,8 +130,12 @@ func parseServeArgs(args []string, stderr io.Writer) (*serveConfig, error) {
 	if fs.NArg() == 0 {
 		return nil, errors.New("missing start command")
 	}
+	var page string
 	if index == "" {
-		return nil, errors.New("missing -I: the page to serve, such as inktty.html")
+		var err error
+		if page, err = builtinPage(); err != nil {
+			return nil, err
+		}
 	}
 	// As ttyd does for -I.
 	for _, p := range []*string{&index, &authFile} {
@@ -187,6 +193,7 @@ func parseServeArgs(args []string, stderr io.Writer) (*serveConfig, error) {
 		opts: ttyd.Options{
 			Command:       fs.Args(),
 			Index:         index,
+			Page:          page,
 			Writable:      writable,
 			CheckOrigin:   checkOrigin,
 			ClientOptions: &copts,
@@ -262,6 +269,9 @@ func serve(cfg *serveConfig) error {
 	}
 	logger.Printf("inktty serve (ttyd 1.7.7 protocol)")
 	srv.LogConfig()
+	if cfg.opts.Index == "" {
+		logger.Printf(" Page: built in, ttyd 1.7.7's, rewritten by inktty (%d bytes)", len(cfg.opts.Page))
+	}
 	logger.Printf(" Listening on port: %d (%s)", ln.Addr().(*net.TCPAddr).Port, ln.Addr())
 
 	var handler http.Handler = srv
