@@ -115,7 +115,8 @@ gofmt -l . && go vet ./...
   replaces them in place or adds others after them. ttyd sends no
   client options without `-t` (only `isWindows` on Windows). `listenAddr`
   resolves `-i`/`-p`, and `serve` runs an `http.Server` until SIGINT or
-  SIGTERM.
+  SIGTERM, with `serveHandler`: the login with `--auth`, else `lanOnly`,
+  which refuses requests that carry a proxy header (`proxyHeaders`).
 - `auth.go`: the login (`authHandler`, wrapping the `ttyd.Server`
   handler) and `inktty passwd` (`passwdMain`). The auth file holds a
   PBKDF2-SHA256 hash of a generated passphrase and an HMAC key for
@@ -191,8 +192,9 @@ Invariants:
   queue (`queueInput`, `writePTY`): a command that doesn't read may be
   blocked on output that waits for the client's RESUME
   (`TestInputBacklogWhilePaused`).
-- Auth wraps the `ttyd.Server` handler in the main package (`auth.go`);
-  `internal/ttyd` keeps only what ttyd itself does. With `--auth`, ttyd's
+- Auth wraps the `ttyd.Server` handler in the main package (`auth.go`),
+  and so does `lanOnly` without `--auth` (serve.go); `internal/ttyd`
+  keeps only what ttyd itself does. With `--auth`, ttyd's
   `-O` check (Origin against Host) is off, because a proxy may change the
   Host and the scheme; the login checks Origin against `--origin`
   instead. TLS is the proxy's (tailscaled's) job.
@@ -604,9 +606,15 @@ terminal's size (`vv=993x805@389,bar=16px,term=1145px,size=112x75`).
   with Lax, Home then a favorite no longer asks for the passphrase. "Good
   enough for my personal purposes" (the user), released as v0.1.0. Not
   yet reported: the phone's hotspot (which network was used isn't
-  known), whether the cookie lasts the 30 days, and the `Host` and
-  `X-Forwarded-For` tailscaled sends (logged on every login; without
-  `X-Forwarded-For` all clients are one for the login limit).
+  known), and whether the cookie lasts the 30 days.
+- What tailscaled forwards, from Tailscale 1.106.6's source
+  (`ipn/ipnlocal/serve.go`, checked 2026-12-28; not yet seen in a log):
+  the client's `Host` unchanged (`<computer>.<tailnet>.ts.net`, no port),
+  and on every request `X-Forwarded-Host`, `X-Forwarded-For` (the
+  client's address, one entry: `httputil.ReverseProxy` with `Rewrite`
+  drops the client's own), `X-Forwarded-Proto: https`, and
+  `Tailscale-Funnel-Request: ?1` for Funnel. The login logs `Host` and
+  `X-Forwarded-For` on every login.
 - The glitch after quick keyboard changes (below) didn't show up in the
   late evening test, and its log points to viewport changes without an
   event, which the poll now catches (see Key and tab bar). Watch for it
@@ -644,11 +652,12 @@ terminal's size (`vv=993x805@389,bar=16px,term=1145px,size=112x75`).
 - Still to test on the device with `inktty serve`: tabs, a reload with
   tabs open, `exit` in a shell, idling. (The keyboard after a reload is
   settled; see the Kindle section.)
-- The built-in page (since 2026-12-27) isn't tested on the device yet. It
-  goes gzip-compressed (200925 bytes instead of 759810) and with an ETag
-  instead of Last-Modified; everything else is the page `inktty.html`
-  had. The client options now come from `inktty serve`'s defaults, the
-  same bytes as before.
+- The built-in page (since 2026-12-27) works on the device through
+  Funnel with the login (the user, 2026-12-28). It goes gzip-compressed
+  (200925 bytes instead of 759810) and with an ETag instead of
+  Last-Modified; everything else is the page `inktty.html` had. The
+  client options come from `inktty serve`'s defaults, the same bytes as
+  before.
 - Not ported: permessage-deflate (ttyd offers it; gorilla/websocket marks
   its support experimental), and gzip for a page from `-I` (ttyd doesn't
   compress that either).
@@ -666,6 +675,21 @@ terminal's size (`vv=993x805@389,bar=16px,term=1145px,size=112x75`).
 - `serve.sh` without `--auth` listens on all interfaces with no
   authentication and no TLS, and `-W` makes the shell writable. That's
   acceptable only on a LAN.
+- Without `--auth`, `inktty serve` refuses (403, with a hint) every
+  request that carries a proxy header (`lanOnly`, since 2026-12-28).
+  Why: on 2026-12-28 the user started `./serve.sh` with no arguments
+  while Funnel was still published, and the Kindle opened the Funnel
+  address. For about 90 s the shell server was on the internet without
+  a login. `-O` refused the Kindle's WebSocket (Origin `https://...`, port
+  443, against Host without a port over plain http, so 80), and the log
+  shows no accepted WebSocket or process. But `-O` doesn't stop a client
+  that isn't a browser: with `Origin: http://<the Host>` a WebSocket
+  through tailscaled would have got 101 (shown with curl on loopback,
+  without the proxy headers). Checked with curl on loopback: a request
+  with tailscaled's headers gets 403, also for `/ws` with a matching
+  Origin. In headless Chrome the bar's 40 checks and the login's 15
+  still pass. Not detected: a port forward, and a proxy that adds none
+  of the headers.
 - Remote access, chosen by the user on 2026-12-26: Tailscale Funnel in
   front of `inktty serve --auth` on loopback. Why: the Kindle can't run a
   VPN client; Funnel works from any network (public Wi-Fi, the phone's

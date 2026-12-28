@@ -7,7 +7,10 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"log"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -15,6 +18,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"modernc.org/inktty/internal/ttyd"
 )
@@ -181,4 +185,60 @@ func TestListenAddrInterface(t *testing.T) {
 		return
 	}
 	t.Skip("no loopback interface")
+}
+
+func TestLanOnly(t *testing.T) {
+	var logged strings.Builder
+	logger := log.New(&logged, "", 0)
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "next") })
+	get := func(h http.Handler, header http.Header) (int, string) {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = "127.0.0.1:1234"
+		for k, v := range header {
+			r.Header[k] = v
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+
+	h := serveHandler(&serveConfig{}, next, logger)
+	if code, body := get(h, nil); code != 200 || body != "next" {
+		t.Errorf("no proxy: %d %q", code, body)
+	}
+	if logged.Len() != 0 {
+		t.Errorf("no proxy: logged %q", logged.String())
+	}
+	for _, k := range proxyHeaders {
+		if c := http.CanonicalHeaderKey(k); c != k {
+			t.Errorf("proxyHeaders has %q, not %q", k, c)
+		}
+	}
+	// tailscaled's headers (see proxyHeaders), then the rest.
+	for _, k := range append([]string{"X-Forwarded-Host", "X-Forwarded-For", "Tailscale-Funnel-Request"}, proxyHeaders...) {
+		for _, v := range []string{"192.0.2.1", ""} {
+			logged.Reset()
+			// The server canonicalizes header names it reads.
+			hdr := http.Header{}
+			hdr.Set(strings.ToLower(k), v)
+			code, body := get(h, hdr)
+			if code != http.StatusForbidden || !strings.Contains(body, "--auth") {
+				t.Errorf("%s: %q: %d %q", k, v, code, body)
+			}
+			if want := "refuse to serve / through a proxy (" + k + ") without --auth - 127.0.0.1:1234\n"; logged.String() != want {
+				t.Errorf("%s: logged %q, want %q", k, logged.String(), want)
+			}
+		}
+	}
+
+	// With --auth, the login takes requests through a proxy.
+	_, s, err := newAuthSecret(testIter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h = serveHandler(&serveConfig{auth: s, origin: testOrigin, session: time.Hour}, next, log.New(io.Discard, "", 0))
+	code, body := get(h, http.Header{"X-Forwarded-For": {"192.0.2.1"}, "Tailscale-Funnel-Request": {"?1"}})
+	if code != 200 || !strings.Contains(body, `name="passphrase"`) {
+		t.Errorf("with --auth, through a proxy: %d %q", code, body)
+	}
 }

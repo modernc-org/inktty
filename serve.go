@@ -63,7 +63,9 @@ as ?rendererType=canvas.
   --eink=false             send only the -t options, as ttyd does
 
 Login (not in ttyd), for a server reachable from the internet, such as
-behind Tailscale Funnel:
+behind Tailscale Funnel. Without --auth, the server is for a LAN: it
+refuses every request that came through a proxy, such as tailscaled for
+Funnel.
 
   --auth FILE              require a login with the passphrase that
                            "inktty passwd FILE" made
@@ -315,6 +317,61 @@ func listenAddr(iface string, port int) (string, error) {
 	return "", fmt.Errorf("-i %s: the interface has no IPv4 address", iface)
 }
 
+// serveHandler returns the handler "inktty serve" runs: srv behind the
+// login with --auth, else behind lanOnly.
+func serveHandler(cfg *serveConfig, srv http.Handler, logger *log.Logger) http.Handler {
+	if cfg.auth != nil {
+		return newAuthHandler(cfg.auth, cfg.origin, cfg.session, srv, logger)
+	}
+	return &lanOnly{next: srv, log: logger}
+}
+
+// proxyHeaders are request headers that reverse proxies add. tailscaled
+// 1.106.6 (ipn/ipnlocal/serve.go, addProxyForwardedHeaders and
+// addTailscaleIdentityHeaders) sets X-Forwarded-Host and X-Forwarded-For
+// on every request it forwards for Tailscale Serve and Funnel, and
+// Tailscale-Funnel-Request on Funnel's, and drops clients' copies of
+// these.
+var proxyHeaders = []string{
+	"Forwarded",
+	"X-Forwarded-For",
+	"X-Forwarded-Host",
+	"X-Forwarded-Proto",
+	"X-Real-Ip",
+	"Tailscale-Funnel-Request",
+}
+
+// lanOnly refuses requests that came through a reverse proxy. Without
+// --auth, "inktty serve" is for a LAN, and a proxy may put it on the
+// internet, such as Tailscale Funnel forwarding to it on loopback. ttyd's
+// -O doesn't help there: it keeps other sites' pages out of the
+// WebSocket, but a client that isn't a browser sends any Origin it likes.
+// A proxy that adds none of proxyHeaders gets through.
+type lanOnly struct {
+	next http.Handler
+	log  *log.Logger
+}
+
+const lanOnlyText = `inktty serve: this request came through a proxy, and the server has no login.
+Without --auth it is for a LAN only. To reach it through a proxy, such as
+Tailscale Funnel, start it with --auth and --origin.
+`
+
+func (h *lanOnly) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	for _, k := range proxyHeaders {
+		if _, ok := r.Header[k]; ok {
+			h.log.Printf("refuse to serve %s through a proxy (%s) without --auth - %s", r.URL.EscapedPath(), k, r.RemoteAddr)
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, lanOnlyText)
+			return
+		}
+	}
+	h.next.ServeHTTP(w, r)
+}
+
 // serveMain runs "inktty serve" and returns the exit code.
 func serveMain(args []string) int {
 	cfg, err := parseServeArgs(args, os.Stderr)
@@ -356,12 +413,11 @@ func serve(cfg *serveConfig) error {
 	}
 	logger.Printf(" Listening on port: %d (%s)", ln.Addr().(*net.TCPAddr).Port, ln.Addr())
 
-	var handler http.Handler = srv
+	handler := serveHandler(cfg, srv, logger)
 	if cfg.auth != nil {
-		handler = newAuthHandler(cfg.auth, cfg.origin, cfg.session, srv, logger)
 		logger.Printf(" Login: on, origin %s, sessions last %v", cfg.origin, cfg.session)
 	} else {
-		logger.Printf(" Login: off")
+		logger.Printf(" Login: off, so requests through a proxy are refused")
 	}
 
 	hs := &http.Server{

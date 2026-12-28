@@ -211,6 +211,13 @@ listens on all interfaces with no authentication and no TLS, and the
 `-W` option makes the shell writable: anyone who can reach the port gets
 the shell. Don't forward the port, and stop the server when you're done.
 
+Without `--auth`, `inktty serve` refuses every request that came through
+a proxy, with a message that says to use `--auth`. So if Tailscale
+Funnel is still on, the public address gets that message instead of
+your shell. It recognizes a proxy by the headers it adds, such as
+`X-Forwarded-For`, which tailscaled adds to every request. A proxy that
+adds none, and a port forward, aren't detected.
+
 With `--auth`, behind Tailscale Funnel:
 
 - The address is public: anyone can find it (TLS certificates are

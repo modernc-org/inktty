@@ -13,7 +13,9 @@
 # Without --auth, INSECURE, LAN-only: the server listens on all
 # interfaces with no authentication and no TLS, and -W makes the shell
 # writable. Anyone who can reach the port gets a shell as the user running
-# this script.
+# this script. inktty serve then refuses requests that came through a
+# proxy, such as tailscaled for Tailscale Funnel, but a port forward or a
+# proxy that adds no X-Forwarded-For or similar header gets through.
 #
 # Arguments are passed to the server before the command, e.g. -p 7682.
 # For remote access, with a login, on loopback, behind Tailscale Funnel
